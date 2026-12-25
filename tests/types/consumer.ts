@@ -4,9 +4,9 @@ import {
     rules,
     type LintDiagnostic,
     type LintRule,
-} from "@ynode/sqrl-lint";
-import metadata from "@ynode/sqrl-lint/package.json" with { type: "json" };
-import { languages, options, parsers, printers } from "@ynode/sqrl-lint/prettier";
+} from "@ynode/sqrlint";
+import metadata from "@ynode/sqrlint/package.json" with { type: "json" };
+import { languages, options, parsers, printers } from "@ynode/sqrlint/prettier";
 
 const result = lintContent("Hello {{ it.name }}", {
     compile: false,

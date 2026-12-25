@@ -83,7 +83,7 @@ const LOGICAL_OR_FIX_VALUES = new Set(["parenthesize", "nullish"]);
  * @returns {Error} A contextual configuration error.
  */
 function configError(configFilePath, message, cause) {
-    return new Error(`Invalid sqrl-lint configuration at ${configFilePath}: ${message}`, { cause });
+    return new Error(`Invalid sqrlint configuration at ${configFilePath}: ${message}`, { cause });
 }
 
 /**

@@ -1,8 +1,8 @@
-# @ynode/sqrl-lint
+# @ynode/sqrlint
 
 Copyright (c) 2026 Michael Welter <me@mikinho.com>
 
-[![npm version](https://img.shields.io/npm/v/@ynode/sqrl-lint.svg)](https://www.npmjs.com/package/@ynode/sqrl-lint) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![npm version](https://img.shields.io/npm/v/@ynode/sqrlint.svg)](https://www.npmjs.com/package/@ynode/sqrlint) [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 
 A dedicated linter and formatter for Squirrelly (`.sqrl`) templates, built specifically for the `@ynode` Fastify ecosystem. It combines a tag-aware formatter with Squirrelly engine validation and targeted semantic rules based on real template failures. Surrounding HTML, CSS, and JavaScript remain untouched.
 
@@ -24,10 +24,21 @@ This package requires Node.js 20.19.0 or newer. CI exercises the exact 20.19.0, 
 ## Installation
 
 ```bash
-npm install -D @ynode/sqrl-lint
+npm install -D @ynode/sqrlint
 ```
 
 Supported runtimes are Node.js 20 at 20.19 or newer, Node.js 22 at 22.12 or newer, or Node.js 23+, matching the CLI's yargs runtime dependency.
+
+### Migrating from `@ynode/sqrl-lint`
+
+Replace the old dependency to avoid two packages installing the same executable.
+
+```bash
+npm uninstall @ynode/sqrl-lint
+npm install -D @ynode/sqrlint
+```
+
+Change imports to `@ynode/sqrlint` and the Prettier plugin to `@ynode/sqrlint/prettier`. Existing scripts can still use `sqrl-lint` as an alias for `sqrlint`. Keep your `.sqrl-lintrc.json` file. If you filter SARIF by tool name, use `@ynode/sqrlint` for new reports.
 
 ## Usage
 
@@ -36,7 +47,7 @@ You can use the linter either manually via `npx` or wire it directly into your `
 ### Check Formatting (Read-Only)
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl"
+npx sqrlint "src/**/*.sqrl"
 ```
 
 If any files need formatting or contain semantic errors, diagnostics are logged to `stderr` and the process exits with a non-zero code (see [Exit Codes](#exit-codes)).
@@ -44,7 +55,7 @@ If any files need formatting or contain semantic errors, diagnostics are logged 
 ### Auto-Fix Formatting
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl" --fix
+npx sqrlint "src/**/*.sqrl" --fix
 ```
 
 Applies formatting plus safe semantic repairs. Non-fixable findings, such as an assignment in an output tag, remain diagnostics and still produce exit code `1` after fix mode.
@@ -52,7 +63,7 @@ Applies formatting plus safe semantic repairs. Non-fixable findings, such as an 
 ### JSON Reporting
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl" --report json
+npx sqrlint "src/**/*.sqrl" --report json
 ```
 
 In file mode, this emits a machine-readable JSON summary to `stdout`, suitable for CI/log parsers. In `--stdin` mode, formatted template content uses `stdout`, so the JSON report is written to `stderr` instead. Both modes use the same summary schema: mode and success, aggregate file/error counts, concurrency and duration, plus a `results` array with per-file statuses and diagnostics. Each diagnostic includes `ruleId`, `severity`, `message`, `index`, `line`, `column`, and `fixable`. Check-mode locations refer to the invocation's original input. After `--fix` writes safe repairs, unresolved diagnostics are recalculated against the finalized file or stdout content.
@@ -60,7 +71,7 @@ In file mode, this emits a machine-readable JSON summary to `stdout`, suitable f
 ### SARIF Reporting
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl" --report sarif > sqrl-lint.sarif
+npx sqrlint "src/**/*.sqrl" --report sarif > sqrlint.sarif
 ```
 
 SARIF 2.1.0 output integrates with code-scanning systems while keeping rule IDs and source locations stable. Semantic diagnostics retain their normal IDs, and formatting differences use the dedicated `formatting` rule at the first changed source position. Successful `--fix` runs omit resolved findings. Project files use portable `%SRCROOT%`-relative artifact URIs, and operational failures appear as invocation notifications.
@@ -70,7 +81,7 @@ As with JSON reporting, file-mode SARIF is written to `stdout`; stdin template d
 ### Disable ANSI Colors
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl" --no-color
+npx sqrlint "src/**/*.sqrl" --no-color
 ```
 
 Disables ANSI color styling in text output.
@@ -78,7 +89,7 @@ Disables ANSI color styling in text output.
 ### Diffs (Check Mode)
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl" --diff
+npx sqrlint "src/**/*.sqrl" --diff
 ```
 
 Unified diffs are enabled by default for each file that needs formatting, making CI failures actionable. Use `--no-diff` to suppress them.
@@ -86,7 +97,7 @@ Unified diffs are enabled by default for each file that needs formatting, making
 ### Ignore Additional Files
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl" --ignore "src/vendor/**" --ignore "**/*.generated.sqrl"
+npx sqrlint "src/**/*.sqrl" --ignore "src/vendor/**" --ignore "**/*.generated.sqrl"
 ```
 
 Adds one or more glob patterns to the built-in ignores. If no input files match after ignores are applied, the command reports an operational error and exits with code `2`.
@@ -94,7 +105,7 @@ Adds one or more glob patterns to the built-in ignores. If no input files match 
 ### Parallel Processing
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl" --fix --concurrency 4
+npx sqrlint "src/**/*.sqrl" --fix --concurrency 4
 ```
 
 Processes files with bounded parallelism for faster runs on large repositories.
@@ -102,7 +113,7 @@ Processes files with bounded parallelism for faster runs on large repositories.
 ### Stdin / Editor Integration
 
 ```bash
-cat src/views/home.sqrl | npx sqrl-lint --stdin --fix
+cat src/views/home.sqrl | npx sqrlint --stdin --fix
 ```
 
 Reads template content from stdin and writes the formatted output to stdout, making it ideal for editor "format on save" integrations, shell pipelines, and git hooks. Anonymous stdin uses the base lint configuration. Use `--stdin-filepath <path>` to control the filename shown in error messages and diffs and opt that virtual path into matching configuration overrides.
@@ -110,7 +121,7 @@ Reads template content from stdin and writes the formatted output to stdout, mak
 ### Quiet Mode
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl" --quiet
+npx sqrlint "src/**/*.sqrl" --quiet
 ```
 
 Suppresses reports and diagnostics, including JSON and SARIF reports; only the exit code indicates the result. In `--stdin` mode, the formatted template content remains on `stdout` because it is the command's data output.
@@ -118,7 +129,7 @@ Suppresses reports and diagnostics, including JSON and SARIF reports; only the e
 ### Version
 
 ```bash
-npx sqrl-lint --version
+npx sqrlint --version
 ```
 
 Prints the installed package version and exits.
@@ -204,14 +215,14 @@ For a side effect that should not render, use Squirrelly's JavaScript execution 
 The package ships a Prettier plugin so you can format `.sqrl` files alongside the rest of your codebase. Install Prettier alongside this package:
 
 ```bash
-npm install -D prettier @ynode/sqrl-lint
+npm install -D prettier @ynode/sqrlint
 ```
 
 Then add the plugin to your Prettier configuration:
 
 ```json
 {
-    "plugins": ["@ynode/sqrl-lint/prettier"]
+    "plugins": ["@ynode/sqrlint/prettier"]
 }
 ```
 
@@ -219,7 +230,7 @@ When the project uses nullish fixes, configure Prettier consistently so it does 
 
 ```json
 {
-    "plugins": ["@ynode/sqrl-lint/prettier"],
+    "plugins": ["@ynode/sqrlint/prettier"],
     "sqrlLogicalOrFix": "nullish"
 }
 ```
@@ -229,7 +240,7 @@ Once configured, `prettier --write "**/*.sqrl"` applies the CLI's tag spacing an
 ## Programmatic API
 
 ```js
-import { lintContent } from "@ynode/sqrl-lint";
+import { lintContent } from "@ynode/sqrlint";
 
 const result = lintContent('{{ it.name || "Unknown" }}', {
     logicalOrFix: "nullish",
@@ -247,7 +258,7 @@ console.log(result.diagnostics);
 For the CLI, place an optional `.sqrl-lintrc.json` in the working directory, or pass an explicit file with `--config`:
 
 ```bash
-npx sqrl-lint "src/**/*.sqrl" --config config/sqrl-lint.json
+npx sqrlint "src/**/*.sqrl" --config config/sqrlint.json
 ```
 
 ```json
@@ -283,7 +294,7 @@ npx sqrl-lint "src/**/*.sqrl" --config config/sqrl-lint.json
 
 ### Per-Glob Overrides
 
-`overrides` applies partial lint options to matching files within the same invocation. Each entry requires `files`, accepts optional `excludedFiles`, and contains its lint settings in `options`. A pattern may be one string or an array of strings. Patterns use forward slashes and are resolved relative to the directory where `sqrl-lint` runs, including when `--config` points elsewhere.
+`overrides` applies partial lint options to matching files within the same invocation. Each entry requires `files`, accepts optional `excludedFiles`, and contains its lint settings in `options`. A pattern may be one string or an array of strings. Patterns use forward slashes and are resolved relative to the directory where `sqrlint` runs, including when `--config` points elsewhere.
 
 Matching entries are merged in declaration order after the base configuration, so later entries deterministically win. Array settings replace earlier arrays instead of being concatenated. An explicit `--stdin-filepath` participates in the same matching without requiring that path to exist, which keeps editor and file-mode policy consistent; anonymous stdin uses only the base configuration.
 
@@ -297,8 +308,8 @@ Because this is a standard ecosystem plugin, you can easily wire it into your `@
 
 ```json
 "scripts": {
-    "lint:sqrl:format": "sqrl-lint \"src/**/*.sqrl\"",
-    "lint:sqrl:format:fix": "sqrl-lint \"src/**/*.sqrl\" --fix",
+    "lint:sqrl:format": "sqrlint \"src/**/*.sqrl\"",
+    "lint:sqrl:format:fix": "sqrlint \"src/**/*.sqrl\" --fix",
     "lint:guardrails": "npm run lint:css && npm run lint:sqrl:format"
 }
 ```

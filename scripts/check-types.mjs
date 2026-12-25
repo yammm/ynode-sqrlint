@@ -151,7 +151,7 @@ async function main() {
     const packageJson = JSON.parse(
         await fs.readFile(path.join(repositoryRoot, "package.json"), "utf8"),
     );
-    const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sqrl-lint-types-"));
+    const temporaryRoot = await fs.mkdtemp(path.join(os.tmpdir(), "sqrlint-types-"));
     const npmEnvironment = {
         ...process.env,
         npm_config_cache: path.join(temporaryRoot, "npm-cache"),

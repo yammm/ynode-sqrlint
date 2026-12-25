@@ -61,7 +61,7 @@ function runCliWithInteractiveStdin(args) {
  * @returns {string} Absolute path to the new temp directory.
  */
 function makeTempDir() {
-    return mkdtempSync(path.join(tmpdir(), "sqrl-lint-cli-test-"));
+    return mkdtempSync(path.join(tmpdir(), "sqrlint-cli-test-"));
 }
 
 test("check mode exits 1 when formatting is required", () => {

@@ -18,7 +18,7 @@ function runCli(args, { cwd, input } = {}) {
 }
 
 function withTempDir(callback) {
-    const directory = mkdtempSync(path.join(tmpdir(), "sqrl-lint-sarif-"));
+    const directory = mkdtempSync(path.join(tmpdir(), "sqrlint-sarif-"));
     try {
         callback(directory);
     } finally {
@@ -31,7 +31,7 @@ test("formatting diagnostics identify the first changed original-source position
         ruleId: FORMATTING_RULE_ID,
         severity: "error",
         message:
-            "Template formatting does not match @ynode/sqrl-lint. Run with --fix to apply safe formatting.",
+            "Template formatting does not match @ynode/sqrlint. Run with --fix to apply safe formatting.",
         index: 8,
         line: 2,
         column: 3,

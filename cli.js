@@ -28,7 +28,7 @@ const { version } = packageMetadata;
 export const FORMATTING_RULE_ID = "formatting";
 
 const FORMATTING_MESSAGE =
-    "Template formatting does not match @ynode/sqrl-lint. Run with --fix to apply safe formatting.";
+    "Template formatting does not match @ynode/sqrlint. Run with --fix to apply safe formatting.";
 
 const RULE_DESCRIPTIONS = new Map([
     [FORMATTING_RULE_ID, "Template formatting differs from the canonical output."],
@@ -570,7 +570,7 @@ async function writeFileAtomically(file, content) {
 function parseArguments() {
     let argumentError;
     const argv = yargs(hideBin(process.argv))
-        .scriptName("sqrl-lint")
+        .scriptName("sqrlint")
         .usage("$0 [globs...]", "Lint Squirrelly templates", (yargs) => {
             yargs.positional("globs", {
                 describe: 'Glob patterns of files to lint (e.g., "**/*.sqrl")',
@@ -628,7 +628,7 @@ function parseArguments() {
         })
         .option("config", {
             type: "string",
-            description: "Path to a sqrl-lint JSON configuration file",
+            description: "Path to a sqrlint JSON configuration file",
         })
         .option("concurrency", {
             type: "number",

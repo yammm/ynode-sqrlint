@@ -16,7 +16,7 @@ function runCli(args, { input, cwd } = {}) {
 }
 
 function withTempDir(callback) {
-    const directory = mkdtempSync(path.join(tmpdir(), "sqrl-lint-cli-semantics-"));
+    const directory = mkdtempSync(path.join(tmpdir(), "sqrlint-cli-semantics-"));
     try {
         callback(directory);
     } finally {

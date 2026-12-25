@@ -12,7 +12,7 @@ import {
 } from "../src/config.js";
 
 async function makeTempDir() {
-    return mkdtemp(path.join(tmpdir(), "sqrl-lint-config-test-"));
+    return mkdtemp(path.join(tmpdir(), "sqrlint-config-test-"));
 }
 
 async function withTempDir(callback) {
