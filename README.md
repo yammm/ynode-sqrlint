@@ -38,6 +38,59 @@ npm install -D @ynode/sqrlint
 
 Change imports to `@ynode/sqrlint` and the Prettier plugin to `@ynode/sqrlint/prettier`. Existing scripts can still use `sqrl-lint` as an alias for `sqrlint`. Existing `.sqrl-lintrc.json` files still work. Rename yours to `.sqrlintrc.json` when convenient. If you filter SARIF by tool name, use `@ynode/sqrlint` for new reports.
 
+## Migrating from 1.x to 2.0
+
+### Upgrade the runtime and compare checks
+
+1. Upgrade development machines, editors and CI runners to [Node.js 22.13.0 or later](#nodejs-support). Projects still on Node.js 20 should stay on sqrlint 1.x until their runtime upgrade.
+2. Save a check-mode report using your current version. After installing v2, rerun the same glob from the same directory. Compare the findings before using `--fix`.
+3. Keep your existing `sqrlint` or `sqrl-lint` scripts. The preferred configuration is `.sqrlintrc.json`. The CLI reads `.sqrl-lintrc.json` only if the preferred file is absent. Keep a single file to avoid accidentally hiding settings.
+
+```bash
+npx sqrlint "src/**/*.sqrl" --report json --no-diff
+npm install --save-dev @ynode/sqrlint@^2
+npx sqrlint "src/**/*.sqrl" --report json --no-diff
+```
+
+Existing single-file checks remain the default. To make the 1.x rule defaults explicit, add `"extends": ["legacy"]` to your config. This preset controls rule levels only. The v2 runtime, option validation and report schema still apply. Explicit `rules` settings override presets and existing opt-ins. Matching file overrides merge rules by ID. See [rule configuration](#rule-configuration).
+
+### Update integrations
+
+| Consumer | Action |
+| --- | --- |
+| CI scripts | Use the [exit code](#exit-codes) or JSON `success` for pass/fail. A file can have status `warning` and still pass. A glob matching no files exits with code 2. |
+| JSON and SARIF | Read semantic findings from `diagnostics` and the optional spacing finding from `formattingDiagnostic`. In JSON, use `source.slice(range.start, range.end)`. SARIF exposes `charOffset` and `charLength`. Both count UTF-16 code units. After a fix, use the updated source for remaining findings. |
+| TypeScript | Update diagnostic fixtures to include `range`. Use the exported `RuleId` union and handle both `"error"` and `"warning"` severities. Configuration uses `"warn"` for warnings. |
+| JavaScript | Pass only supported options to each API. Invalid options throw `TypeError`, even when `analyzeProject` receives an empty file map. Keep CLI-only settings such as `overrides` and `project` out of `lintContent`. |
+| Prettier | Keep `@ynode/sqrlint/prettier` and your existing `sqrlLogicalOrFix` setting. Run the CLI separately for project checks. |
+
+### Enable project checks when ready
+
+For a standalone Squirrelly app with templates in `src/views`, start with an explicit layout alias and your custom helper names. Set the cycle rule to a warning while reviewing intentional recursion.
+
+```json
+{
+    "knownHelpers": ["currency"],
+    "project": {
+        "root": "src/views",
+        "templates": { "base": "layouts/main.sqrl", "remoteNav": null }
+    },
+    "rules": { "circular-include": "warn" }
+}
+```
+
+For an app registering `@ynode/squirrellyify` in `src/views.js`, use this alternative at the application root.
+
+```json
+{
+    "project": { "squirrellyify": true }
+}
+```
+
+With discovery enabled, call a partial by its registered name. For example, if `partials/nav.sqrl` is registered as `nav`, write `{{@ include("nav") /}}`. A page file on disk does not automatically create a registration. Supply runtime-only names through `project.templates`, `knownHelpers` and `knownFilters`. See [discovery settings](#discovering-squirrellyify-registrations) for namespaced directories.
+
+Run the same check again. Review new findings before promoting warnings to errors. To return to single-file checks, remove `project` and any enabled dependency rules from your config and overrides.
+
 ## Usage
 
 You can use the linter either manually via `npx` or wire it directly into your `package.json` scripts block.
