@@ -18,7 +18,7 @@ function runCli(args, { cwd, input } = {}) {
 }
 
 function withTempDir(callback) {
-    const directory = mkdtempSync(path.join(tmpdir(), "sqrl-lint-sarif-"));
+    const directory = mkdtempSync(path.join(tmpdir(), "sqrlint-sarif-"));
     try {
         callback(directory);
     } finally {
@@ -31,8 +31,9 @@ test("formatting diagnostics identify the first changed original-source position
         ruleId: FORMATTING_RULE_ID,
         severity: "error",
         message:
-            "Template formatting does not match @ynode/sqrl-lint. Run with --fix to apply safe formatting.",
+            "Template formatting does not match @ynode/sqrlint. Run with --fix to apply safe formatting.",
         index: 8,
+        range: { start: 8, end: 8 },
         line: 2,
         column: 3,
         fixable: true,
@@ -129,6 +130,7 @@ test("--report sarif emits semantic and formatting findings to stdout", () => {
             startLine: 2,
             startColumn: 3,
             charOffset: 10,
+            charLength: 0,
         });
     });
 });
@@ -176,4 +178,45 @@ test("SARIF represents operational failures as invocation notifications", () => 
     assert.strictEqual(invocation.exitCode, 2);
     assert.strictEqual(invocation.executionSuccessful, false);
     assert.match(invocation.toolExecutionNotifications[0].message.text, /No files matched/u);
+});
+
+test("JSON and SARIF use UTF-16 coordinates across CR, LF and CRLF", () => {
+    const prefix = "first\r\nsecond\nthird\r😀";
+    const input = prefix + "{{it.x++}}";
+    const index = prefix.length + 2;
+    const json = runCli(["--stdin", "--report", "json"], { input });
+    const finding = JSON.parse(json.stderr).results[0].diagnostics[0];
+    assert.deepStrictEqual([finding.line, finding.column, finding.index], [4, 5, index]);
+    const sarif = runCli(["--stdin", "--report", "sarif"], { input });
+    const results = JSON.parse(sarif.stderr).runs[0].results;
+    assert.strictEqual(results.length, 2);
+    for (const result of results) {
+        assert.deepStrictEqual(result.locations[0].physicalLocation.region, {
+            startLine: 4,
+            startColumn: 5,
+            charOffset: index,
+            charLength: result.ruleId === "formatting" ? 0 : 6,
+        });
+    }
+});
+
+test("compiler coordinates stay anchored to original closing tags in JSON and SARIF", () => {
+    const input = "Header\n{{@ if(true) }}x{{/each}}";
+    const index = input.indexOf("each");
+    const json = runCli(["--stdin", "--report", "json"], { input });
+    const [finding] = JSON.parse(json.stderr).results[0].diagnostics;
+    assert.deepStrictEqual([finding.index, finding.line, finding.column], [index, 2, 20]);
+    assert.match(finding.message, /line 2 col 20/u);
+    const sarif = runCli(["--stdin", "--report", "sarif"], { input });
+    const result = JSON.parse(sarif.stderr).runs[0].results.find(
+        (item) => item.ruleId === "valid-squirrelly-syntax",
+    );
+    assert.deepStrictEqual(result.locations[0].physicalLocation.region, {
+        startLine: 2,
+        startColumn: 20,
+        charOffset: index,
+        charLength: 0,
+    });
+    const fixed = runCli(["--stdin", "--fix", "--report", "json"], { input });
+    assert.strictEqual(JSON.parse(fixed.stderr).results[0].diagnostics[0].column, 21);
 });

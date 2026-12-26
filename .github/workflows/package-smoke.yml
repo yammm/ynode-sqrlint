@@ -31,7 +31,7 @@ jobs:
             - name: Setup Node
               uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
               with:
-                  node-version: "20.19.0"
+                  node-version: "22.13.0"
                   cache: npm
 
             - name: Install dependencies
@@ -88,3 +88,17 @@ jobs:
                       }
                   }
                   NODE
+
+            - name: Check installed CLI and compatibility alias
+              shell: pwsh
+              run: |
+                  $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
+                  Set-Location (Join-Path $env:RUNNER_TEMP "package-smoke")
+                  foreach ($name in "sqrlint", "sqrl-lint") {
+                      $command = "./node_modules/.bin/$name"
+                      if ($IsWindows) { $command += ".cmd" }
+                      $actual = & $command --version
+                      if ($LASTEXITCODE -ne 0 -or "$actual" -ne $version) {
+                          throw "Unexpected version from $name ($actual)"
+                      }
+                  }

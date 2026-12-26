@@ -5,6 +5,7 @@ import { stripVTControlCharacters } from "node:util";
 import test from "node:test";
 
 import prettier from "prettier";
+import { render } from "squirrelly";
 
 import { lintContent } from "../src/linter.js";
 import * as sqrlPlugin from "../src/prettier-plugin.js";
@@ -95,4 +96,26 @@ test("prettier rejects invalid logical-OR fix choices", async () => {
             return true;
         },
     );
+});
+
+test("Prettier withholds changes that introduce compile errors", async () => {
+    const input = "{{it.x || }}";
+    assert.strictEqual(await format(input), input);
+    assert.strictEqual(await format("{{it.x/}}"), "{{ it.x/}}");
+});
+
+test("format on save never activates skipped branches while explicit repairs remain available", async () => {
+    for (const spelling of ["else if", "elseif", "elf"]) {
+        const input = "{{@if(false)}}no{{#" + spelling + "(true)}}yes{{/if}} {{it.x}}";
+        const formatted = await format(input);
+        assert.strictEqual(
+            formatted,
+            "{{@ if(false) }}no{{# " + spelling + "(true) }}yes{{/ if }} {{ it.x }}",
+        );
+        assert.strictEqual(render(formatted, { x: 2 }), render(input, { x: 2 }));
+        assert.strictEqual(await format(formatted), formatted);
+        const repair = lintContent(formatted);
+        assert.strictEqual(render(repair.content, { x: 2 }), "yes 2");
+        assert.strictEqual(repair.diagnostics[0].ruleId, "valid-elif");
+    }
 });

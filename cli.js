@@ -14,38 +14,22 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import fg from "fast-glob";
+import picomatch from "picomatch";
 import yargs from "yargs";
 import { hideBin } from "yargs/helpers";
 
 import { createLintOptionsResolver, loadLintOptions } from "./src/config.js";
+import { FORMATTING_RULE_ID, processTemplate } from "./src/engine.js";
 import { lintContent } from "./src/linter.js";
+import { scanTemplateTags } from "./src/parser.js";
+import { collectReferences, linkProject } from "./src/project.js";
+import { ruleRegistry } from "./src/registry.js";
+import { discoverRegistrations } from "./src/squirrellyify.js";
+export { createFormattingDiagnostic, FORMATTING_RULE_ID } from "./src/engine.js";
 
 const require = createRequire(import.meta.url);
 const packageMetadata = require("./package.json");
 const { version } = packageMetadata;
-
-/** Stable rule identifier emitted when only template formatting differs. */
-export const FORMATTING_RULE_ID = "formatting";
-
-const FORMATTING_MESSAGE =
-    "Template formatting does not match @ynode/sqrl-lint. Run with --fix to apply safe formatting.";
-
-const RULE_DESCRIPTIONS = new Map([
-    [FORMATTING_RULE_ID, "Template formatting differs from the canonical output."],
-    ["known-filter", "Require filters to appear in the configured project registry."],
-    ["no-ambiguous-leading-prefix", "Reject ambiguous Squirrelly tag prefixes."],
-    ["no-execute-tag", "Disallow execution tags on restricted template surfaces."],
-    ["no-implicit-null-output", "Require an explicit fallback for optional-chain output."],
-    ["no-output-assignment", "Disallow assignments and updates in output tags."],
-    ["no-safe-filter", "Disallow the safe filter on restricted template surfaces."],
-    ["no-unparenthesized-logical-or", "Protect logical OR from Squirrelly filter parsing."],
-    ["no-unsafe-raw-json", "Disallow unsafe raw JSON serialization."],
-    ["valid-async-syntax", "Require consistent Squirrelly async markers and mode."],
-    ["valid-elif", "Require Squirrelly's supported elif spelling."],
-    ["valid-filter", "Require well-formed Squirrelly filter segments."],
-    ["valid-native-branch", "Require valid native helper branch ordering."],
-    ["valid-squirrelly-syntax", "Require a template that the Squirrelly engine can parse."],
-]);
 
 /** Available CPU threads (runtime value, computed once). */
 const cpuCount = os.availableParallelism?.() ?? os.cpus().length;
@@ -61,46 +45,6 @@ const ansiColors = {
     gray: (text) => `\x1b[90m${text}\x1b[0m`,
     bold: (text) => `\x1b[1m${text}\x1b[0m`,
 };
-
-/**
- * Returns the first changed UTF-16 position between original and formatted
- * source as a normal lint diagnostic. The position is anchored to the original
- * input, matching semantic diagnostics.
- *
- * @param {string} original - Original template source.
- * @param {string} formatted - Canonically formatted source.
- * @returns {{ruleId: string, severity: "error", message: string, index: number, line: number, column: number, fixable: true}|null} Formatting diagnostic, or null when sources match.
- */
-export function createFormattingDiagnostic(original, formatted) {
-    let index = 0;
-    const sharedLength = Math.min(original.length, formatted.length);
-    while (index < sharedLength && original[index] === formatted[index]) {
-        ++index;
-    }
-    if (index === original.length && index === formatted.length) {
-        return null;
-    }
-
-    let line = 1;
-    let column = 1;
-    for (let cursor = 0; cursor < index; ++cursor) {
-        if (original[cursor] === "\n") {
-            ++line;
-            column = 1;
-        } else {
-            ++column;
-        }
-    }
-    return {
-        ruleId: FORMATTING_RULE_ID,
-        severity: "error",
-        message: FORMATTING_MESSAGE,
-        index,
-        line,
-        column,
-        fixable: true,
-    };
-}
 
 /**
  * Resolves an existing path through filesystem aliases while retaining a
@@ -202,15 +146,18 @@ export function createSarifReport({
     const rules = ruleIds.map((ruleId) => ({
         id: ruleId,
         shortDescription: {
-            text: RULE_DESCRIPTIONS.get(ruleId) ?? `Squirrelly lint rule ${ruleId}.`,
+            text: ruleRegistry[ruleId]?.description ?? `Squirrelly lint rule ${ruleId}.`,
         },
         helpUri: `${documentationUrl.href}${ruleId === FORMATTING_RULE_ID ? "#formatting-rules" : "#semantic-rules"}`,
-        defaultConfiguration: { level: "error" },
+        defaultConfiguration: {
+            enabled: ruleRegistry[ruleId]?.defaultSeverity !== "off",
+            level: "error",
+        },
     }));
     const sarifResults = findings.map(({ file, diagnostic }) => ({
         ruleId: diagnostic.ruleId,
         ruleIndex: ruleIndex.get(diagnostic.ruleId),
-        level: "error",
+        level: diagnostic.severity,
         message: { text: diagnostic.message },
         locations: [
             {
@@ -220,6 +167,9 @@ export function createSarifReport({
                         startLine: diagnostic.line,
                         startColumn: diagnostic.column,
                         charOffset: diagnostic.index,
+                        ...(diagnostic.range
+                            ? { charLength: diagnostic.range.end - diagnostic.range.start }
+                            : {}),
                     },
                 },
             },
@@ -569,8 +519,12 @@ async function writeFileAtomically(file, content) {
  */
 function parseArguments() {
     let argumentError;
-    const argv = yargs(hideBin(process.argv))
-        .scriptName("sqrl-lint")
+    const args = hideBin(process.argv);
+    const separator = args.indexOf("--");
+    const operands = separator === -1 ? [] : args.slice(separator + 1);
+    const argv = yargs(separator === -1 ? args : args.slice(0, separator))
+        .parserConfiguration({ "greedy-arrays": false })
+        .scriptName("sqrlint")
         .usage("$0 [globs...]", "Lint Squirrelly templates", (yargs) => {
             yargs.positional("globs", {
                 describe: 'Glob patterns of files to lint (e.g., "**/*.sqrl")',
@@ -590,6 +544,7 @@ function parseArguments() {
                 "Read from stdin instead of file globs; formatted output is written to stdout",
         })
         .option("stdin-filepath", {
+            requiresArg: true,
             type: "string",
             description: "Path to display in error messages and diffs when using --stdin",
         })
@@ -599,6 +554,7 @@ function parseArguments() {
             description: "Apply formatting and safe semantic repairs",
         })
         .option("report", {
+            requiresArg: true,
             type: "string",
             choices: ["text", "json", "sarif"],
             default: "text",
@@ -622,15 +578,18 @@ function parseArguments() {
                 "Suppress report output; stdin formatted content is still written to stdout",
         })
         .option("ignore", {
+            requiresArg: true,
             type: "string",
             array: true,
-            description: 'Additional glob patterns to ignore (e.g., "**/vendor/**")',
+            description: 'One glob to ignore per occurrence (e.g., "**/vendor/**")',
         })
         .option("config", {
+            requiresArg: true,
             type: "string",
-            description: "Path to a sqrl-lint JSON configuration file",
+            description: "Path to a sqrlint JSON configuration file",
         })
         .option("concurrency", {
+            requiresArg: true,
             type: "number",
             default: 1,
             description: `Number of files to process in parallel (1–${maxParallelism})`,
@@ -643,26 +602,214 @@ function parseArguments() {
         .help()
         .parse();
 
+    // yargs collects repeated scalar options into arrays. Reject duplicates
+    // before accessing the filesystem, using the last report format for errors.
+    for (const name of ["report", "config", "stdin-filepath", "concurrency"]) {
+        if (Array.isArray(argv[name])) {
+            argumentError ??= new Error("Specify --" + name + " only once.");
+            argv[name] = argv[name].at(-1);
+        }
+        if (argv[name] === "") {
+            argumentError ??= new Error("Missing value for --" + name + ".");
+        }
+    }
+    argv.globs = [...(argv.globs ?? []), ...operands];
     return { argv, argumentError };
 }
 
+// Index unselected dependencies before any writes. Selected inputs contribute
+// their actual check or post-fix scan, including unsaved editor contents.
+async function prepareProject(project, selected, resolveOptions, ignore) {
+    if (!project) {
+        return undefined;
+    }
+    const { include, templates, squirrellyify } = project;
+    let moduleSource;
+    const root = resolveCanonicalPath(project.root);
+    const inside = (key) => key !== ".." && !key.startsWith("../") && !path.isAbsolute(key);
+    // An absolute config path and the working directory may use different
+    // aliases for the same tree. Preserve virtual editor filenames.
+    const keys = new Map();
+    for (const file of selected) {
+        let key = path.relative(root, file).split(path.sep).join("/");
+        if (!inside(key)) {
+            const parent = resolveCanonicalPath(path.dirname(file));
+            key = path
+                .relative(root, path.join(parent, path.basename(file)))
+                .split(path.sep)
+                .join("/");
+        }
+        keys.set(file, key);
+    }
+    const selectedKeys = new Set(keys.values());
+    if (!(await fs.stat(root)).isDirectory()) {
+        throw new Error("Expected a project directory: " + root);
+    }
+    if (![...selectedKeys].some(inside)) {
+        return undefined;
+    }
+    const graph = new Map();
+    const matches = picomatch(include);
+    const ignored = picomatch(ignore);
+    const paths = fg.stream("**/*", {
+        cwd: root,
+        onlyFiles: true,
+        followSymbolicLinks: false,
+        ignore: ["**/node_modules/**"],
+    });
+    for await (const key of paths) {
+        const entry = key === squirrellyify?.entry;
+        if (!entry && (selectedKeys.has(key) || !matches(key))) {
+            continue;
+        }
+        const file = path.resolve(root, key);
+        if (
+            ignored(normalizeGlobPattern(path.relative(process.cwd(), file))) ||
+            ignored(normalizeGlobPattern(file))
+        ) {
+            continue;
+        }
+        const source = await fs.readFile(file, "utf8");
+        if (entry) {
+            moduleSource = source;
+            continue;
+        }
+        graph.set(
+            key,
+            collectReferences(source, scanTemplateTags(source, resolveOptions(file).async)),
+        );
+    }
+    let discovered;
+    if (squirrellyify) {
+        try {
+            if (moduleSource === undefined) {
+                throw new Error("Cannot find an eligible registration file inside the project.");
+            }
+            discovered = discoverRegistrations(
+                moduleSource,
+                squirrellyify,
+                root,
+                new Set([...graph.keys(), ...[...selectedKeys].filter(inside)]),
+            );
+        } catch (error) {
+            throw new Error(
+                "project.squirrellyify (" + squirrellyify.entry + "): " + error.message,
+                { cause: error },
+            );
+        }
+    }
+    return {
+        lint(file, source, options) {
+            const key = keys.get(file);
+            const scanResult = scanTemplateTags(source, options.async);
+            if (inside(key)) {
+                graph.set(key, collectReferences(source, scanResult));
+                if (discovered) {
+                    options = {
+                        ...options,
+                        knownHelpers: [...discovered.helpers, ...(options.knownHelpers ?? [])],
+                        knownFilters: [...discovered.filters, ...(options.knownFilters ?? [])],
+                    };
+                }
+            }
+            return processTemplate(source, options, { repairBranches: true, scanResult });
+        },
+        finish(entries) {
+            const check = linkProject(
+                graph,
+                { ...discovered?.templates, ...templates },
+                { registeredOnly: Boolean(discovered) },
+            );
+            for (const entry of entries) {
+                if (entry.status === "error") {
+                    continue;
+                }
+                const findings = check(keys.get(entry.file), resolveOptions(entry.file));
+                if (!findings.length) {
+                    continue;
+                }
+                entry.diagnostics = [...(entry.diagnostics ?? []), ...findings].sort(
+                    (a, b) => a.index - b.index,
+                );
+                if (!hasErrors(entry)) {
+                    if (findings.some((d) => d.severity === "error")) {
+                        entry.status =
+                            entry.status === "fixed" ? "fixed-with-errors" : "lint-error";
+                    } else if (entry.status === "unchanged") {
+                        entry.status = "warning";
+                    }
+                }
+            }
+        },
+    };
+}
+
+function lintInput(project, file, source, options) {
+    return project ? project.lint(file, source, options) : lintContent(source, options);
+}
+
 /**
- * Resolves the per-file result status shared by stdin and file modes.
- *
- * @param {object} options - Status inputs.
- * @param {boolean} options.fix - Whether safe fixes were applied.
- * @param {boolean} options.changed - Whether formatting changed the content.
- * @param {number} options.diagnosticCount - Count of remaining semantic diagnostics.
- * @returns {"needs-formatting" | "fixed-with-errors" | "lint-error" | "fixed" | "unchanged"} Result status.
+ * Classify stdin and filesystem inputs using the same post-repair policy.
+ * @param {string} file - Report path
+ * @param {object} initial - First lint pass
+ * @param {object} options - Effective options
+ * @param {boolean} fix - Whether to report on the proposed output
+ * @param {object} [project] - Active project analysis
+ * @returns {object} Per-file report entry
  */
-function resolveLintStatus({ fix, changed, diagnosticCount }) {
-    if (!fix && changed) {
-        return "needs-formatting";
+function reportEntry(file, initial, options, fix, project) {
+    const written = fix && initial.changed;
+    const { diagnostics, formattingDiagnostic } = written
+        ? lintInput(project, file, initial.content, options)
+        : initial;
+    const errors = diagnostics.some((f) => f.severity === "error");
+    let status = written ? "fixed" : "unchanged";
+    if (formattingDiagnostic?.severity === "error") {
+        status = written ? "fixed-with-errors" : "needs-formatting";
+    } else if (errors) {
+        status = written ? "fixed-with-errors" : "lint-error";
+    } else if (!written && (diagnostics.length || formattingDiagnostic)) {
+        status = "warning";
     }
-    if (diagnosticCount > 0) {
-        return changed ? "fixed-with-errors" : "lint-error";
+    return {
+        file,
+        status,
+        ...(diagnostics.length ? { diagnostics } : {}),
+        ...(formattingDiagnostic ? { formattingDiagnostic } : {}),
+    };
+}
+
+/**
+ * @param {object} entry - CLI result
+ * @returns {boolean} Whether this file contributes a lint failure
+ */
+function hasErrors(entry) {
+    return ["needs-formatting", "lint-error", "fixed-with-errors"].includes(entry.status);
+}
+
+/**
+ * @param {object} entry - CLI result
+ * @param {object} colors - Terminal style functions
+ * @returns {void}
+ */
+function printFindings(entry, colors) {
+    for (const finding of entry.diagnostics ?? []) {
+        const message =
+            [entry.file, finding.line, finding.column].join(":") +
+            " " +
+            finding.message +
+            " [" +
+            finding.ruleId +
+            "]";
+        console.error(
+            finding.severity === "warning"
+                ? colors.cyan("Warning: " + message)
+                : colors.red(message),
+        );
     }
-    return changed ? "fixed" : "unchanged";
+    if (entry.formattingDiagnostic?.severity === "warning") {
+        console.error(colors.cyan("Warning: " + entry.file + " needs formatting. [formatting]"));
+    }
 }
 
 /**
@@ -716,18 +863,6 @@ async function run() {
 
     /** @type {Array<{file?: string, status: string, error?: string, diff?: string, diagnostics?: object[], formattingDiagnostic?: object}>} */
     const results = [];
-
-    /**
-     * Removes SARIF-only internal fields from the existing JSON report schema.
-     *
-     * @param {object} entry - Internal file result.
-     * @returns {object} Public JSON result.
-     */
-    function publicJsonResult(entry) {
-        const copy = { ...entry };
-        delete copy.formattingDiagnostic;
-        return copy;
-    }
 
     /**
      * Exit codes:
@@ -823,7 +958,7 @@ async function run() {
                         lintErrors: lintErrorCount,
                         processingErrors: processingErrorCount,
                         durationMs,
-                        results: results.map(publicJsonResult),
+                        results,
                     },
                     null,
                     4,
@@ -905,7 +1040,7 @@ async function run() {
         if (!processingErrorCount) {
             console.log(
                 colors.green(
-                    `\nSquirrelly Syntax Audit Passed: All files are formatted and semantically valid (${colors.bold(durationMs + "ms")}).`,
+                    `\nSquirrelly Syntax Audit Passed: No lint errors (${colors.bold(durationMs + "ms")}).`,
                 ),
             );
         }
@@ -913,6 +1048,15 @@ async function run() {
 
     if (argumentError) {
         emitConfigurationError(argumentError.message);
+        return;
+    }
+
+    if (stdin && globs.length > 0) {
+        emitConfigurationError("Use either --stdin or file operands, not both.");
+        return;
+    }
+    if (!stdin && stdinFilepath !== undefined) {
+        emitConfigurationError("--stdin-filepath requires --stdin.");
         return;
     }
 
@@ -936,6 +1080,11 @@ async function run() {
         return;
     }
     const resolveLintOptions = createLintOptionsResolver(lintConfig);
+    const ignore = [
+        "**/node_modules/**",
+        ...(ignoredPatterns ?? []).map((pattern) => normalizeGlobPattern(pattern)),
+    ];
+    let project;
 
     /**
      * Stdin mode (`--stdin`): reads template content from stdin and writes
@@ -946,8 +1095,8 @@ async function run() {
      * is emitted to stderr so stdout remains a clean data channel.
      *
      * Exit codes follow the same convention as file mode:
-     *   0 – content is clean, or `--fix` leaves no semantic errors
-     *   1 – content needs formatting or has semantic errors
+     *   0 – no error-level findings remain
+     *   1 – an enabled error-level finding remains
      *   2 – operational error (e.g. failed to read stdin)
      *
      * The `--stdin-filepath` option controls the filename displayed in
@@ -969,34 +1118,25 @@ async function run() {
         let input;
         try {
             input = await readStdin();
+            if (stdinFilepath !== undefined) {
+                project = await prepareProject(
+                    lintConfig.project,
+                    [filePath],
+                    resolveLintOptions,
+                    ignore,
+                );
+            }
         } catch (err) {
             emitConfigurationError(
-                `Failed to read stdin: ${err instanceof Error ? err.message : String(err)}`,
+                `Failed to read stdin or its project: ${err instanceof Error ? err.message : String(err)}`,
             );
             return;
         }
 
-        const initialLintResult = lintContent(input, lintOptions);
-        const finalizedLintResult = fix
-            ? lintContent(initialLintResult.content, lintOptions)
-            : initialLintResult;
-        const diagnostics = finalizedLintResult.diagnostics;
-        const hasFormattingError = !fix && initialLintResult.changed;
-        const hasLintError = hasFormattingError || diagnostics.length > 0;
-        const status = resolveLintStatus({
-            fix: Boolean(fix),
-            changed: initialLintResult.changed,
-            diagnosticCount: diagnostics.length,
-        });
-        const entry = {
-            file: filePath,
-            status,
-            ...(diagnostics.length > 0 ? { diagnostics } : {}),
-        };
-        const formattingDiagnostic = hasFormattingError
-            ? createFormattingDiagnostic(input, initialLintResult.content)
-            : null;
-
+        const initialLintResult = lintInput(project, filePath, input, lintOptions);
+        const entry = reportEntry(filePath, initialLintResult, lintOptions, fix, project);
+        project?.finish([entry]);
+        const hasLintError = hasErrors(entry);
         // Stdout remains the template data channel in every stdin mode.
         process.stdout.write(initialLintResult.content);
 
@@ -1023,12 +1163,7 @@ async function run() {
             console.error(
                 JSON.stringify(
                     createSarifReport({
-                        results: [
-                            {
-                                ...entry,
-                                ...(formattingDiagnostic ? { formattingDiagnostic } : {}),
-                            },
-                        ],
+                        results: [entry],
                         mode,
                         exitCode: hasLintError ? 1 : 0,
                         stats: {
@@ -1044,7 +1179,7 @@ async function run() {
                 ),
             );
         } else if (!quiet) {
-            if (hasFormattingError) {
+            if (entry.formattingDiagnostic) {
                 if (diff) {
                     console.error(
                         createDiff({
@@ -1054,19 +1189,13 @@ async function run() {
                             colors,
                         }),
                     );
-                } else {
+                } else if (entry.formattingDiagnostic.severity === "error") {
                     console.error(
                         `${colors.red("Linting Error:")} ${filePath} is not formatted correctly.`,
                     );
                 }
             }
-            for (const finding of diagnostics) {
-                console.error(
-                    colors.red(
-                        `${filePath}:${finding.line}:${finding.column} ${finding.message} [${finding.ruleId}]`,
-                    ),
-                );
-            }
+            printFindings(entry, colors);
         }
 
         process.exitCode = hasLintError ? 1 : 0;
@@ -1087,10 +1216,7 @@ async function run() {
     }
 
     const patterns = globs.map((pattern) => normalizeGlobPattern(pattern));
-    const ignore = [
-        "**/node_modules/**",
-        ...(ignoredPatterns ?? []).map((pattern) => normalizeGlobPattern(pattern)),
-    ];
+
     let files;
     try {
         files = (await fg(patterns, { absolute: true, ignore })).sort();
@@ -1105,6 +1231,12 @@ async function run() {
         return;
     }
 
+    try {
+        project = await prepareProject(lintConfig.project, files, resolveLintOptions, ignore);
+    } catch (error) {
+        emitConfigurationError("Failed to index project: " + error.message);
+        return;
+    }
     const fileResults = new Array(files.length);
     let nextIndex = 0;
 
@@ -1120,53 +1252,15 @@ async function run() {
         try {
             const originalContent = await fs.readFile(file, "utf8");
             const lintOptions = resolveLintOptions(file);
-            const initialLintResult = lintContent(originalContent, lintOptions);
+            const initialLintResult = lintInput(project, file, originalContent, lintOptions);
 
-            if (fix && initialLintResult.changed) {
-                await writeFileAtomically(file, initialLintResult.content);
-            }
-
-            const finalizedLintResult = fix
-                ? lintContent(initialLintResult.content, lintOptions)
-                : initialLintResult;
-            const diagnostics = finalizedLintResult.diagnostics;
-
+            const result = reportEntry(file, initialLintResult, lintOptions, fix, project);
             if (fix) {
-                return {
-                    file,
-                    status: resolveLintStatus({
-                        fix: true,
-                        changed: initialLintResult.changed,
-                        diagnosticCount: diagnostics.length,
-                    }),
-                    ...(diagnostics.length > 0 ? { diagnostics } : {}),
-                };
+                if (initialLintResult.changed) {
+                    await writeFileAtomically(file, initialLintResult.content);
+                }
+                return result;
             }
-
-            if (!initialLintResult.changed && diagnostics.length === 0) {
-                return {
-                    file,
-                    status: "unchanged",
-                };
-            }
-
-            const result = {
-                file,
-                status: resolveLintStatus({
-                    fix: false,
-                    changed: initialLintResult.changed,
-                    diagnosticCount: diagnostics.length,
-                }),
-                ...(diagnostics.length > 0 ? { diagnostics } : {}),
-                ...(initialLintResult.changed
-                    ? {
-                          formattingDiagnostic: createFormattingDiagnostic(
-                              originalContent,
-                              initialLintResult.content,
-                          ),
-                      }
-                    : {}),
-            };
 
             if (diff && initialLintResult.changed) {
                 result.diff = createDiff({
@@ -1214,6 +1308,7 @@ async function run() {
         }),
     );
 
+    project?.finish(fileResults);
     let lintErrorCount = 0;
     let processingErrorCount = 0;
     let fixCount = 0;
@@ -1242,31 +1337,23 @@ async function run() {
             }
         }
 
-        if (
-            result.status === "needs-formatting" ||
-            result.status === "lint-error" ||
-            result.status === "fixed-with-errors"
-        ) {
+        if (hasErrors(result)) {
             ++lintErrorCount;
-            if (!useMachineReport && !quiet) {
-                if (result.status === "needs-formatting") {
-                    console.error(
-                        `${colors.red("Linting Error:")} ${result.file} is not formatted correctly.`,
-                    );
-                }
-                if (result.coloredDiff) {
-                    console.error(result.coloredDiff);
-                    console.error("");
-                }
-                for (const finding of result.diagnostics ?? []) {
-                    console.error(
-                        colors.red(
-                            `${result.file}:${finding.line}:${finding.column} ${finding.message} [${finding.ruleId}]`,
-                        ),
-                    );
-                }
+        }
+        if (!useMachineReport && !quiet) {
+            if (result.status === "needs-formatting") {
+                console.error(
+                    colors.red("Linting Error:") +
+                        " " +
+                        result.file +
+                        " is not formatted correctly.",
+                );
             }
-            continue;
+            if (result.coloredDiff) {
+                console.error(result.coloredDiff);
+                console.error("");
+            }
+            printFindings(result, colors);
         }
 
         if (result.status === "error") {

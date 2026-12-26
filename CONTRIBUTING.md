@@ -1,6 +1,6 @@
 # Contributing
 
-Welcome! We appreciate your help in improving the `@ynode/sqrl-lint` syntax formatter.
+Welcome! We appreciate your help in improving the `@ynode/sqrlint` syntax formatter.
 
 ## Development
 
