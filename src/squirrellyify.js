@@ -18,28 +18,76 @@ function keyOf(prop) {
 // nodes, never imported values. Opaque expressions produce no inferred names.
 function registration(source, file, root) {
     const ast = parse(source, { sourceType: "module", ecmaVersion: "latest" });
-    const calls = [];
+    // Bind references in their own lexical environment. An options object
+    // declared outside a plugin callback cannot capture that callback's locals.
+    const environments = new WeakMap();
+    const candidates = [];
+    function bind(scope, pattern, value) {
+        if (!pattern) {
+            return;
+        }
+        switch (pattern.type) {
+            case "Identifier":
+                scope.bindings.set(pattern.name, value);
+                break;
+            case "AssignmentPattern":
+                bind(scope, pattern.left);
+                break;
+            case "RestElement":
+                bind(scope, pattern.argument);
+                break;
+            case "ObjectPattern":
+                for (const prop of pattern.properties) {
+                    bind(scope, prop.value ?? prop.argument);
+                }
+                break;
+            case "ArrayPattern":
+                for (const entry of pattern.elements) {
+                    bind(scope, entry);
+                }
+                break;
+        }
+    }
     function visit(node, scope) {
         if (!node?.type) {
             return;
         }
-        if (node.type === "BlockStatement" || node.params) {
-            scope = new Map(scope);
-            for (const param of node.params ?? []) {
-                scope.delete(param.name);
+        if (node.type === "FunctionDeclaration" || node.type === "ClassDeclaration") {
+            bind(scope, node.id);
+        }
+        if (
+            node.type === "BlockStatement" ||
+            node.params ||
+            node.type === "CatchClause" ||
+            node.type.startsWith("For")
+        ) {
+            scope = { bindings: new Map(), parent: scope };
+            if (node.params) {
+                bind(scope, node.id);
             }
+            for (const param of node.params ?? []) {
+                bind(scope, param);
+            }
+            if (node.type === "CatchClause") {
+                bind(scope, node.param);
+            }
+        }
+        if (node.type === "Identifier") {
+            environments.set(node, scope);
         }
         if (node.type === "ImportDeclaration") {
             for (const spec of node.specifiers) {
-                scope.set(spec.local.name, {
+                bind(scope, spec.local, {
                     module: node.source.value,
-                    member: spec.imported?.name ?? "default",
+                    member:
+                        spec.imported?.name ??
+                        (spec.type === "ImportDefaultSpecifier" ? "default" : "*"),
                 });
             }
         }
         if (node.type === "VariableDeclaration") {
             for (const item of node.declarations) {
-                scope.set(item.id.name, node.kind === "const" ? item.init : undefined);
+                bind(scope, item.id, node.kind === "const" ? item.init : undefined);
             }
         }
         if (
@@ -49,10 +97,7 @@ function registration(source, file, root) {
             node.callee.property.name === "register" &&
             node.arguments[0]?.type === "Identifier"
         ) {
-            const plugin = scope.get(node.arguments[0].name);
-            if (plugin?.module === "@ynode/squirrellyify" && plugin.member === "default") {
-                calls.push({ options: node.arguments[1], scope: new Map(scope) });
-            }
+            candidates.push(node);
         }
         for (const child of Object.values(node)) {
             if (Array.isArray(child)) {
@@ -64,21 +109,32 @@ function registration(source, file, root) {
             }
         }
     }
-    visit(ast, new Map());
+    visit(ast, { bindings: new Map() });
+    function resolve(node) {
+        const seen = new Set();
+        while (node?.type === "Identifier") {
+            if (seen.has(node)) {
+                return undefined;
+            }
+            seen.add(node);
+            let scope = environments.get(node);
+            while (scope && !scope.bindings.has(node.name)) {
+                scope = scope.parent;
+            }
+            node = scope?.bindings.get(node.name);
+        }
+        return node;
+    }
+    const calls = candidates.filter((call) => {
+        const plugin = resolve(call.arguments[0]);
+        return plugin?.module === "@ynode/squirrellyify" && plugin.member === "default";
+    });
     if (calls.length !== 1) {
         throw new Error(
             "Expected one @ynode/squirrellyify default import registered with .register().",
         );
     }
-    const { scope, options } = calls[0];
-    function resolve(node) {
-        const seen = new Set();
-        while (node?.type === "Identifier" && !seen.has(node)) {
-            seen.add(node);
-            node = scope.get(node.name);
-        }
-        return node;
-    }
+    const options = calls[0].arguments[1];
     function properties(node) {
         const obj = resolve(node);
         return new Map(

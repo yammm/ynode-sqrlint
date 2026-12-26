@@ -93,3 +93,37 @@ test("unrelated registrations, shadowed imports, and ambiguous plugin registrati
         assert.throws(() => discover(code, []), /Expected/u);
     }
 });
+
+test("options, nested object properties and path wrappers retain declaration scope", () => {
+    const result = discover(
+        `
+ const dir="shared";
+ const root=import.meta.dirname;
+ const folder=name=>path.join(root,name);
+ const helpers={original(){}};
+ const options={partials:[dir,folder("more")],sqrl:{helpers}};
+ function views(app){
+   const dir="local",root="wrong",helpers={shadow(){}};
+   app.register(render,options);
+ }
+ `,
+        ["shared/header.sqrl", "local/wrong.sqrl", "src/more/card.sqrl", "wrong/more/wrong.sqrl"],
+    );
+    assert.deepEqual(result.templates, {
+        header: "shared/header.sqrl",
+        card: "src/more/card.sqrl",
+    });
+    assert.deepEqual(result.helpers, ["original"]);
+});
+
+test("unknown bindings and cycles never fall back to shadowed outer values", () => {
+    const files = ["shared/item.sqrl"];
+    for (const code of [
+        'const dir="shared"; function views(app,{dir}){app.register(render,{partials:dir})}',
+        'const dir="shared"; function views(app){const dir=runtime();app.register(render,{partials:dir})}',
+        "const first=second,second=first; app.register(render,{partials:first})",
+        'import dir from "./settings.js"; app.register(render,{partials:dir})',
+    ]) {
+        assert.deepEqual(discover(code, files).templates, {});
+    }
+});
