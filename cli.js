@@ -928,6 +928,15 @@ async function run() {
         return;
     }
 
+    if (stdin && globs.length > 0) {
+        emitConfigurationError("Use either --stdin or file operands, not both.");
+        return;
+    }
+    if (!stdin && stdinFilepath !== undefined) {
+        emitConfigurationError("--stdin-filepath requires --stdin.");
+        return;
+    }
+
     if (!Number.isInteger(concurrency) || concurrency < 1) {
         emitConfigurationError("Invalid `--concurrency` value. Use an integer >= 1.");
         return;

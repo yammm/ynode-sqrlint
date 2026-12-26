@@ -19,15 +19,13 @@ A dedicated linter and formatter for Squirrelly (`.sqrl`) templates, built speci
 
 ## Node.js support
 
-This package requires Node.js 20.19.0 or newer. CI exercises the exact 20.19.0, 22.13.0, and 24.0.0 boundaries. Node.js 20 remains tested only to preserve the current major-version contract even though upstream support has ended; use Node.js 22 or 24 for supported production deployments. A newly released Node.js major is not considered supported until it is added to CI, even when the open `engines` range admits it.
+Use Node.js 20.19.x, 22.13.0 or later in the 22.x line, or 24.x. CI tests 20.19.0, 22.13.0 and 24.0.0. Node.js 20 remains tested only to preserve the current major-version contract even though upstream support has ended; use Node.js 22 or 24 for supported production deployments. A newly released Node.js major is not considered supported until it is added to CI, even when the open `engines` range admits it.
 
 ## Installation
 
 ```bash
 npm install -D @ynode/sqrlint
 ```
-
-Supported runtimes are Node.js 20 at 20.19 or newer, Node.js 22 at 22.12 or newer, or Node.js 23+, matching the CLI's yargs runtime dependency.
 
 ### Migrating from `@ynode/sqrl-lint`
 
@@ -38,7 +36,7 @@ npm uninstall @ynode/sqrl-lint
 npm install -D @ynode/sqrlint
 ```
 
-Change imports to `@ynode/sqrlint` and the Prettier plugin to `@ynode/sqrlint/prettier`. Existing scripts can still use `sqrl-lint` as an alias for `sqrlint`. Keep your `.sqrl-lintrc.json` file. If you filter SARIF by tool name, use `@ynode/sqrlint` for new reports.
+Change imports to `@ynode/sqrlint` and the Prettier plugin to `@ynode/sqrlint/prettier`. Existing scripts can still use `sqrl-lint` as an alias for `sqrlint`. Existing `.sqrl-lintrc.json` files still work. Rename yours to `.sqrlintrc.json` when convenient. If you filter SARIF by tool name, use `@ynode/sqrlint` for new reports.
 
 ## Usage
 
@@ -117,6 +115,8 @@ Processes files with bounded parallelism for faster runs on large repositories.
 ```bash
 cat src/views/home.sqrl | npx sqrlint --stdin --fix
 ```
+
+Use `--stdin` without file operands. Supplying both, or using `--stdin-filepath` without `--stdin`, exits with code `2`.
 
 Reads template content from stdin and writes the formatted output to stdout, making it ideal for editor "format on save" integrations, shell pipelines, and git hooks. Anonymous stdin uses the base lint configuration. Use `--stdin-filepath <path>` to control the filename shown in error messages and diffs and opt that virtual path into matching configuration overrides.
 
@@ -259,7 +259,7 @@ console.log(result.diagnostics);
 
 ## Lint Configuration
 
-For the CLI, place an optional `.sqrl-lintrc.json` in the working directory, or pass an explicit file with `--config`:
+Place `.sqrlintrc.json` in the working directory. The CLI falls back to the legacy `.sqrl-lintrc.json` only when the preferred file is absent. It never merges the files or skips an invalid configuration. An explicit `--config` selects only the specified file.
 
 ```bash
 npx sqrlint "src/**/*.sqrl" --config config/sqrlint.json

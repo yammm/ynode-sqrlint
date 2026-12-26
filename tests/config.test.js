@@ -400,3 +400,25 @@ test("rejects malformed overrides with deterministic indexed errors", async (t) 
         });
     }
 });
+
+test("preferred config takes precedence without merging or hiding errors", async () => {
+    await withTempDir(async (cwd) => {
+        const legacy = await writeConfig(cwd, { forbidExecute: true }, ".sqrl-lintrc.json");
+        assert.strictEqual((await loadLintOptions({ cwd })).path, legacy);
+        const current = await writeConfig(cwd, { forbidSafe: true }, ".sqrlintrc.json");
+        const result = await loadLintOptions({ cwd });
+        assert.strictEqual(result.path, current);
+        assert.strictEqual(result.options.forbidExecute, false);
+        assert.strictEqual(result.options.forbidSafe, true);
+        await writeFile(current, "{", "utf8");
+        await assert.rejects(loadLintOptions({ cwd }), /invalid JSON/u);
+        assert.strictEqual(
+            (await loadLintOptions({ cwd, configPath: legacy })).options.forbidExecute,
+            true,
+        );
+        await assert.rejects(
+            loadLintOptions({ cwd, configPath: "missing.json" }),
+            /could not read/u,
+        );
+    });
+});

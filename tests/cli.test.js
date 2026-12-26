@@ -748,3 +748,23 @@ test("scalar option errors use the selected report channel without reading stdin
     assert.strictEqual(quiet.status, 2);
     assert.strictEqual(quiet.stdout + quiet.stderr, "");
 });
+
+test("conflicting stdin and file inputs fail before reading or fixing anything", () => {
+    for (const operands of [["one.sqrl"], ["--", "-two.sqrl"]]) {
+        const result = runCli(["--stdin", "--fix", "--report", "json", ...operands], {
+            input: "{{x}}",
+        });
+        assert.strictEqual(result.status, 2);
+        assert.strictEqual(result.stdout, "");
+        assert.match(JSON.parse(result.stderr).results[0].error, /file operands/u);
+    }
+    const result = runCli(["--stdin-filepath", "virtual.sqrl", "--report", "sarif", "one.sqrl"]);
+    assert.strictEqual(result.status, 2);
+    assert.match(
+        JSON.parse(result.stdout).runs[0].invocations[0].toolExecutionNotifications[0].message.text,
+        /requires --stdin/u,
+    );
+    const quiet = runCli(["--quiet", "--stdin", "one.sqrl"], { input: "{{x}}" });
+    assert.strictEqual(quiet.status, 2);
+    assert.strictEqual(quiet.stdout + quiet.stderr, "");
+});

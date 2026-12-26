@@ -4,7 +4,8 @@ import path from "node:path";
 import picomatch from "picomatch";
 
 /** Default configuration filename searched for in the working directory. */
-export const CONFIG_FILENAME = ".sqrl-lintrc.json";
+export const CONFIG_FILENAME = ".sqrlintrc.json";
+const LEGACY_CONFIG_FILENAME = ".sqrl-lintrc.json";
 
 const DEFAULT_UNSAFE_RAW_FILTERS = Object.freeze([]);
 const DEFAULT_OVERRIDES = Object.freeze([]);
@@ -408,7 +409,7 @@ export function createLintOptionsResolver(config, { cwd = process.cwd() } = {}) 
 }
 
 /**
- * Loads lint options from an explicit JSON file or the conventional file in
+ * Loads lint options from an explicit JSON file or the preferred or legacy file in
  * the working directory. A missing conventional file is not an error.
  *
  * @param {object} [settings] - Configuration lookup settings.
@@ -417,41 +418,40 @@ export function createLintOptionsResolver(config, { cwd = process.cwd() } = {}) 
  * @returns {Promise<LintConfiguration>} Loaded options, ordered overrides, and source path.
  */
 export async function loadLintOptions({ configPath, cwd = process.cwd() } = {}) {
-    const isExplicit = configPath !== undefined;
-    const configFilePath = path.resolve(cwd, isExplicit ? configPath : CONFIG_FILENAME);
-
-    let source;
-    try {
-        source = await readFile(configFilePath, "utf8");
-    } catch (error) {
-        if (!isExplicit && error?.code === "ENOENT") {
-            return {
-                options: {
-                    compile: DEFAULT_LINT_OPTIONS.compile,
-                    async: DEFAULT_LINT_OPTIONS.async,
-                    logicalOrFix: DEFAULT_LINT_OPTIONS.logicalOrFix,
-                    unsafeRawFilters: [...DEFAULT_LINT_OPTIONS.unsafeRawFilters],
-                    noImplicitNullOutput: DEFAULT_LINT_OPTIONS.noImplicitNullOutput,
-                    forbidExecute: DEFAULT_LINT_OPTIONS.forbidExecute,
-                    forbidSafe: DEFAULT_LINT_OPTIONS.forbidSafe,
-                },
-                overrides: [],
-                path: undefined,
-            };
+    const candidates =
+        configPath === undefined ? [CONFIG_FILENAME, LEGACY_CONFIG_FILENAME] : [configPath];
+    for (const filename of candidates) {
+        const configFilePath = path.resolve(cwd, filename);
+        let source;
+        try {
+            source = await readFile(configFilePath, "utf8");
+        } catch (error) {
+            if (configPath === undefined && error?.code === "ENOENT") {
+                continue;
+            }
+            throw configError(configFilePath, `could not read file (${error.message}).`, error);
         }
-        throw configError(configFilePath, `could not read file (${error.message}).`, error);
+
+        let parsed;
+        try {
+            parsed = JSON.parse(source);
+        } catch (error) {
+            throw configError(configFilePath, `invalid JSON (${error.message}).`, error);
+        }
+
+        const config = validateConfig(parsed, configFilePath);
+        return {
+            ...config,
+            path: configFilePath,
+        };
     }
 
-    let parsed;
-    try {
-        parsed = JSON.parse(source);
-    } catch (error) {
-        throw configError(configFilePath, `invalid JSON (${error.message}).`, error);
-    }
-
-    const config = validateConfig(parsed, configFilePath);
     return {
-        ...config,
-        path: configFilePath,
+        options: {
+            ...DEFAULT_LINT_OPTIONS,
+            unsafeRawFilters: [...DEFAULT_LINT_OPTIONS.unsafeRawFilters],
+        },
+        overrides: [],
+        path: undefined,
     };
 }
