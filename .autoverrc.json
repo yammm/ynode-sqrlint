@@ -6,11 +6,8 @@
     "recursive": false,
     "guardUnchanged": true,
     "skipOnCI": true,
-    "short": true,
-    "quiet": false,
+    "output": "short",
     "rootAlso": true,
-    "tagOnChange": false,
     "lockPath": ".git/autover.lock",
-    "patch": null,
-    "verbose": false
+    "patch": null
 }
