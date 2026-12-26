@@ -737,3 +737,29 @@ test("invalid elif candidates are never offered as repairs", () => {
         "{{@ if(true) }}{{# else }}{{@ if(false) }}{{# elseif(true) }}ok{{/ if }}{{/ if }}";
     assert.match(lintContent(nested).content, /# elif/u);
 });
+
+test("grouping and comments do not hide evaluated output mutations", () => {
+    for (const expression of [
+        "(it.x = 3) /* why */",
+        "it.a ? (it.x = 3) : 0",
+        "it.a ? it.x = 3 : 0",
+        "(it.x++) + 1",
+        "it.a && (it.x += 3)",
+        "((it.x++)) | e",
+        "await (it.x = 3)",
+        "`value: ${it.x++}`",
+    ]) {
+        const result = lintContent("{{ " + expression + " }}", { async: true });
+        assert.strictEqual(diagnosticsFor(result, "no-output-assignment").length, 1, expression);
+    }
+    for (const expression of [
+        "it.x === 3",
+        "(it.x === 3) /* ++ */",
+        "fn(it.x++)",
+        "it.x | format(it.y++)",
+        "() => (it.x = 3)",
+    ]) {
+        const result = lintContent("{{ " + expression + " }}");
+        assert.strictEqual(diagnosticsFor(result, "no-output-assignment").length, 0, expression);
+    }
+});

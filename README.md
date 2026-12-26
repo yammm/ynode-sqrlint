@@ -176,7 +176,7 @@ The default rules favor low-noise failures and semantics-preserving fixes.
 | `valid-filter` | Report | Rejects empty or malformed filter segments |
 | `valid-async-syntax` | Report | Requires async compilation when a helper, block, or filter uses the `async` modifier |
 | `no-ambiguous-leading-prefix` | Mixed | Disambiguates leading regex output and rejects whitespace-obscured execution prefixes |
-| `no-output-assignment` | Report | Prevents assignment results from leaking into rendered HTML |
+| `no-output-assignment` | Report | Reports assignments and updates in output expressions, including grouped expressions, arithmetic and conditional branches. Call arguments and function bodies are excluded |
 | `no-unsafe-raw-json` | Report | Rejects raw `JSON.stringify(...)` and configured unsafe serializer output |
 | `known-filter` | Opt-in | Reports filter names absent from the project's configured registry |
 | `no-implicit-null-output` | Opt-in | Adds `?? ""` to a bare optional-chain output expression |

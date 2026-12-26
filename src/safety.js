@@ -636,97 +636,51 @@ export function fixTagSafety({ source, inner, innerStart, isTriple, options, con
 }
 
 /**
- * Test whether an expression begins with an assignment or update operation.
+ * Follow expressions that contribute directly to output. Calls own their
+ * arguments and function bodies may run later, so neither is traversed.
  *
- * @param {string} expression - Output expression
- * @returns {boolean} Whether it mutates and returns a value
+ * @param {string} expression - Output expression without filters
+ * @param {boolean} asyncMode - Whether top-level await is permitted
+ * @returns {boolean} Whether the expression can render a mutation
  */
-function isOutputMutation(expression) {
-    let candidate = expression.trim();
-
-    // Remove only parentheses that enclose the complete expression. This
-    // exposes root assignments such as `({ value } = source)` without
-    // promoting mutations nested inside calls or callback bodies.
-    while (candidate.startsWith("(") && candidate.endsWith(")")) {
-        const maskedCandidate = maskStringsAndComments(candidate, true);
-        let depth = 0;
-        let enclosesWholeExpression = true;
-        for (let index = 0; index < maskedCandidate.length; ++index) {
-            if (maskedCandidate[index] === "(") {
-                ++depth;
-            } else if (maskedCandidate[index] === ")") {
-                --depth;
-                if (depth === 0 && maskedCandidate.slice(index + 1).trim().length > 0) {
-                    enclosesWholeExpression = false;
-                    break;
+function isOutputMutation(expression, asyncMode) {
+    if (!/=|\+\+|--/u.test(expression)) {
+        return false;
+    }
+    const parsed = parseJavaScriptExpression(expression, asyncMode);
+    if (!parsed) {
+        return false;
+    }
+    const pending = [parsed.ast];
+    while (pending.length) {
+        const node = pending.pop();
+        switch (node.type) {
+            case "AssignmentExpression":
+            case "UpdateExpression":
+                return true;
+            case "ParenthesizedExpression":
+            case "ChainExpression":
+                pending.push(node.expression);
+                break;
+            case "UnaryExpression":
+            case "AwaitExpression":
+                pending.push(node.argument);
+                break;
+            case "BinaryExpression":
+            case "LogicalExpression":
+                pending.push(node.left, node.right);
+                break;
+            case "ConditionalExpression":
+                pending.push(node.test, node.consequent, node.alternate);
+                break;
+            case "SequenceExpression":
+            case "TemplateLiteral":
+                for (const part of node.expressions) {
+                    pending.push(part);
                 }
-            }
-        }
-        if (!enclosesWholeExpression || depth !== 0) {
-            break;
-        }
-        candidate = candidate.slice(1, -1).trim();
-    }
-
-    const masked = maskStringsAndComments(candidate, true);
-    const assignmentOperators = [
-        "??=",
-        "||=",
-        "&&=",
-        "**=",
-        ">>>=",
-        "<<=",
-        ">>=",
-        "+=",
-        "-=",
-        "*=",
-        "/=",
-        "%=",
-        "&=",
-        "|=",
-        "^=",
-    ];
-    let parenthesisDepth = 0;
-    let bracketDepth = 0;
-    let braceDepth = 0;
-
-    for (let index = 0; index < masked.length; ++index) {
-        const character = masked[index];
-        if (character === "(") {
-            ++parenthesisDepth;
-        } else if (character === ")") {
-            parenthesisDepth = Math.max(0, parenthesisDepth - 1);
-        } else if (character === "[") {
-            ++bracketDepth;
-        } else if (character === "]") {
-            bracketDepth = Math.max(0, bracketDepth - 1);
-        } else if (character === "{") {
-            ++braceDepth;
-        } else if (character === "}") {
-            braceDepth = Math.max(0, braceDepth - 1);
-        } else if (parenthesisDepth === 0 && bracketDepth === 0 && braceDepth === 0) {
-            // A concise arrow body is deferred code. Mutations after the
-            // arrow are not evaluated while rendering the function value.
-            if (masked.startsWith("=>", index)) {
-                return false;
-            }
-            if (masked.startsWith("++", index) || masked.startsWith("--", index)) {
-                return true;
-            }
-            if (assignmentOperators.some((operator) => masked.startsWith(operator, index))) {
-                return true;
-            }
-            if (
-                character === "=" &&
-                masked[index + 1] !== "=" &&
-                masked[index + 1] !== ">" &&
-                !"=!<>".includes(masked[index - 1] ?? "")
-            ) {
-                return true;
-            }
+                break;
         }
     }
-
     return false;
 }
 
@@ -1020,7 +974,7 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
             }
         }
 
-        if (tag.isOutput && (isOutputMutation(split.expression) || isOutputMutation(body))) {
+        if (tag.isOutput && isOutputMutation(split.expression, options.async)) {
             const expressionOffset = body.search(/\S/u);
             diagnostics.push(
                 diagnostic(
