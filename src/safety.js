@@ -280,6 +280,7 @@ export function fixTagSafety({ tag, options, context = {} }) {
         const body = rawBody.slice(asyncPrefix.length);
         const invalidBranch = /^(else\s+if|elseif|elf)(?=\s*(?:\(|$))/u.exec(body);
         if (
+            options.severity["valid-elif"] !== "off" &&
             invalidBranch &&
             (context.parentHelper === "if" || context.parentHelper === undefined)
         ) {
@@ -325,7 +326,12 @@ export function fixTagSafety({ tag, options, context = {} }) {
         const regexEnd =
             expression[regexStart] === "/" ? skipRegexLiteral(expression, regexStart) : regexStart;
 
-        if (!isTriple && description.prefix === "" && regexEnd > regexStart + 1) {
+        if (
+            options.severity["no-ambiguous-leading-prefix"] !== "off" &&
+            !isTriple &&
+            description.prefix === "" &&
+            regexEnd > regexStart + 1
+        ) {
             const regexContainsCloseDelimiter = expression
                 .slice(regexStart, regexEnd)
                 .includes("}}");
@@ -355,7 +361,7 @@ export function fixTagSafety({ tag, options, context = {} }) {
         const logicalOrOperators = findFilterDepthOperators(expression, ["||=", "||"]);
         const logicalOr = logicalOrOperators[0];
 
-        if (logicalOr) {
+        if (logicalOr && options.severity["no-unparenthesized-logical-or"] !== "off") {
             const nullishExpression =
                 options.logicalOrFix === "nullish"
                     ? rewriteLogicalOrAsNullish(expression, logicalOrOperators, options.async)
@@ -680,7 +686,10 @@ export function analyzeTemplateSafety({ options, scanResult }) {
             }
         }
 
-        const mutation = tag.isOutput && findOutputMutation(split.expression, options.async);
+        const mutation =
+            options.severity["no-output-assignment"] !== "off" &&
+            tag.isOutput &&
+            findOutputMutation(split.expression, options.async);
         if (mutation) {
             diagnostics.push(
                 diagnostic(

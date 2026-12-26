@@ -2,6 +2,8 @@ import {
     DEFAULT_LINT_OPTIONS,
     lintContent,
     parseTemplate,
+    resolveRules,
+    ruleRegistry,
     rules,
     type LintDiagnostic,
     type LintRule,
@@ -34,3 +36,13 @@ const parsed = parseTemplate("{{ it.name }}");
 parsed.tags[0]?.range.end satisfies number | undefined;
 parsed.tags[0]?.filters[0]?.name satisfies string | undefined;
 result.diagnostics[0]?.range.start satisfies number | undefined;
+resolveRules({
+    extends: ["strict"],
+    rules: { "no-unparenthesized-logical-or": ["warn", { strategy: "nullish" }] },
+}).formatting satisfies "off" | "warn" | "error";
+ruleRegistry["no-safe-filter"].description satisfies string;
+result.formattingDiagnostic?.severity satisfies "warning" | "error" | undefined;
+// @ts-expect-error Unknown rule identifiers are rejected.
+lintContent("", { rules: { "unknown-rule": "warn" } });
+// @ts-expect-error Only logical OR accepts a strategy.
+lintContent("", { rules: { "valid-elif": ["warn", { strategy: "nullish" }] } });

@@ -3,6 +3,8 @@ import path from "node:path";
 
 import picomatch from "picomatch";
 
+import { validateRules } from "./registry.js";
+
 /** Default configuration filename searched for in the working directory. */
 export const CONFIG_FILENAME = ".sqrlintrc.json";
 const LEGACY_CONFIG_FILENAME = ".sqrl-lintrc.json";
@@ -25,6 +27,8 @@ export const DEFAULT_LINT_OPTIONS = Object.freeze({
 });
 
 const SUPPORTED_KEYS = new Set([
+    "rules",
+    "extends",
     "compile",
     "async",
     "logicalOrFix",
@@ -46,7 +50,7 @@ const LOGICAL_OR_FIX_VALUES = new Set(["parenthesize", "nullish"]);
 /**
  * A resolved set of linter options.
  *
- * @typedef {Record<string, boolean|string|string[]>} LintOptions
+ * @typedef {Record<string, unknown>} LintOptions
  */
 
 /**
@@ -166,6 +170,11 @@ function validateLintOptions(parsed, configFilePath, { context = "configuration"
         }
     }
 
+    try {
+        validateRules(parsed);
+    } catch (error) {
+        throw configError(configFilePath, context + " " + error.message, error);
+    }
     for (const key of BOOLEAN_KEYS) {
         if (Object.hasOwn(parsed, key) && typeof parsed[key] !== "boolean") {
             throw configError(configFilePath, `"${key}" must be a boolean.`);
@@ -185,6 +194,8 @@ function validateLintOptions(parsed, configFilePath, { context = "configuration"
     const knownFilters = readFilterList(parsed, FILTER_LIST_KEYS[0], configFilePath);
     const unsafeRawFilters = readFilterList(parsed, FILTER_LIST_KEYS[1], configFilePath);
     const options = {
+        ...(parsed.rules ? { rules: structuredClone(parsed.rules) } : {}),
+        ...(parsed.extends ? { extends: [...parsed.extends] } : {}),
         compile: parsed.compile ?? DEFAULT_LINT_OPTIONS.compile,
         async: parsed.async ?? DEFAULT_LINT_OPTIONS.async,
         logicalOrFix: parsed.logicalOrFix ?? DEFAULT_LINT_OPTIONS.logicalOrFix,
@@ -383,6 +394,8 @@ export function createLintOptionsResolver(config, { cwd = process.cwd() } = {}) 
         const outsideCwd = relativePath === ".." || relativePath.startsWith("../");
         const options = {
             ...config.options,
+            ...(config.options.rules ? { rules: structuredClone(config.options.rules) } : {}),
+            ...(config.options.extends ? { extends: [...config.options.extends] } : {}),
             unsafeRawFilters: [...(config.options.unsafeRawFilters ?? [])],
             ...(config.options.knownFilters === undefined
                 ? {}
@@ -396,7 +409,14 @@ export function createLintOptionsResolver(config, { cwd = process.cwd() } = {}) 
             if (!override.matches(relativePath) || override.excluded(relativePath)) {
                 continue;
             }
-            Object.assign(options, override.options);
+            const { rules, extends: names, ...other } = override.options;
+            Object.assign(options, other);
+            if (rules) {
+                options.rules = { ...options.rules, ...structuredClone(rules) };
+            }
+            if (names) {
+                options.extends = [...names];
+            }
             if (override.options.unsafeRawFilters !== undefined) {
                 options.unsafeRawFilters = [...override.options.unsafeRawFilters];
             }

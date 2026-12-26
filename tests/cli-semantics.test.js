@@ -361,3 +361,86 @@ test("file JSON results account for both clean and failing matched files", () =>
         );
     });
 });
+
+test("warnings use the same levels, ranges and exit policy in files, stdin and SARIF", () => {
+    withTempDir((cwd) => {
+        const input = "{{it.x++}}";
+        writeFileSync(path.join(cwd, "warn.sqrl"), input);
+        writeFileSync(
+            path.join(cwd, ".sqrlintrc.json"),
+            JSON.stringify({
+                rules: { formatting: "warn", "no-output-assignment": "warn" },
+                overrides: [
+                    {
+                        files: "strict.sqrl",
+                        options: { rules: { "no-output-assignment": "error" } },
+                    },
+                ],
+            }),
+        );
+        for (const args of [["warn.sqrl"], ["--stdin", "--stdin-filepath", "warn.sqrl"]]) {
+            const json = runCli([...args, "--report", "json"], { cwd, input });
+            assert.strictEqual(json.status, 0, json.stderr);
+            const payload = JSON.parse(args.includes("--stdin") ? json.stderr : json.stdout);
+            assert.strictEqual(payload.success, true);
+            assert.strictEqual(payload.lintErrors, 0);
+            const [entry] = payload.results;
+            assert.strictEqual(entry.status, "warning");
+            assert.strictEqual(entry.formattingDiagnostic.severity, "warning");
+            assert.strictEqual(entry.diagnostics[0].severity, "warning");
+            assert.deepStrictEqual(entry.diagnostics[0].range, { start: 2, end: 8 });
+        }
+        const sarif = runCli(["warn.sqrl", "--report", "sarif"], { cwd });
+        assert.strictEqual(sarif.status, 0);
+        assert.deepStrictEqual(
+            JSON.parse(sarif.stdout).runs[0].results.map((r) => r.level),
+            ["warning", "warning"],
+        );
+        const strict = runCli(["--stdin", "--stdin-filepath", "strict.sqrl", "--report", "json"], {
+            cwd,
+            input,
+        });
+        assert.strictEqual(strict.status, 1);
+        assert.strictEqual(
+            JSON.parse(strict.stderr).results[0].formattingDiagnostic.severity,
+            "warning",
+        );
+        const text = runCli(["warn.sqrl", "--no-color", "--no-diff"], { cwd });
+        assert.strictEqual(text.status, 0);
+        assert.match(text.stderr, /Warning: .*no-output-assignment/u);
+        const fixed = runCli(["warn.sqrl", "--fix", "--report", "json"], { cwd });
+        assert.strictEqual(fixed.status, 0);
+        assert.strictEqual(JSON.parse(fixed.stdout).results[0].diagnostics[0].severity, "warning");
+        assert.strictEqual(readFileSync(path.join(cwd, "warn.sqrl"), "utf8"), "{{ it.x++ }}");
+    });
+});
+
+test("disabled fixes leave files intact and invalid overrides fail before writing", () => {
+    withTempDir((cwd) => {
+        const config = path.join(cwd, ".sqrl-lintrc.json");
+        const file = path.join(cwd, "sample.sqrl");
+        const input = "{{it.x || it.y}}";
+        writeFileSync(file, input);
+        writeFileSync(
+            config,
+            JSON.stringify({
+                rules: { formatting: "off", "no-unparenthesized-logical-or": "off" },
+            }),
+        );
+        const result = runCli(["sample.sqrl", "--fix", "--quiet"], { cwd });
+        assert.strictEqual(result.status, 0);
+        assert.strictEqual(readFileSync(file, "utf8"), input);
+        writeFileSync(
+            config,
+            JSON.stringify({
+                overrides: [
+                    { files: "unmatched/**", options: { rules: { "invalid-rule": "warn" } } },
+                ],
+            }),
+        );
+        const invalid = runCli(["sample.sqrl", "--fix", "--report", "json"], { cwd });
+        assert.strictEqual(invalid.status, 2);
+        assert.match(JSON.parse(invalid.stdout).results[0].error, /invalid-rule/u);
+        assert.strictEqual(readFileSync(file, "utf8"), input);
+    });
+});

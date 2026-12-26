@@ -1,5 +1,6 @@
 import { DEFAULT_LINT_OPTIONS } from "./config.js";
 import { scanTemplateTags } from "./parser.js";
+import { configureRules } from "./registry.js";
 import {
     analyzeTemplateCompilation,
     analyzeTemplateSafety,
@@ -128,6 +129,52 @@ function formatTagContent(inner, closingSlash) {
     );
 }
 
+/** Stable rule identifier emitted when only template formatting differs. */
+export const FORMATTING_RULE_ID = "formatting";
+
+const FORMATTING_MESSAGE =
+    "Template formatting does not match @ynode/sqrlint. Run with --fix to apply safe formatting.";
+
+/**
+ * Returns the first changed UTF-16 position between original and formatted
+ * source as a normal lint diagnostic. The position is anchored to the original
+ * input, matching semantic diagnostics.
+ *
+ * @param {string} original - Original template source.
+ * @param {string} formatted - Canonically formatted source.
+ * @param {object} [context] - Location and rule settings for a fragment
+ * @param {number} [context.offset=0] - Fragment offset
+ * @param {string} [context.source] - Whole original input
+ * @param {string} [context.severity="error"] - Configured level
+ * @returns {{ruleId: string, severity: string, message: string, index: number, line: number, column: number, fixable: true}|null} Formatting diagnostic, or null when sources match.
+ */
+export function createFormattingDiagnostic(
+    original,
+    formatted,
+    { offset = 0, source = original, severity = "error" } = {},
+) {
+    let index = 0;
+    const sharedLength = Math.min(original.length, formatted.length);
+    while (index < sharedLength && original[index] === formatted[index]) {
+        ++index;
+    }
+    if (index === original.length && index === formatted.length) {
+        return null;
+    }
+
+    index += offset;
+    const finding = {
+        ruleId: FORMATTING_RULE_ID,
+        severity: severity === "warn" ? "warning" : "error",
+        message: FORMATTING_MESSAGE,
+        index,
+        range: { start: index, end: index },
+        fixable: true,
+    };
+    assignLocations(source, [finding]);
+    return finding;
+}
+
 /**
  * Share scanning, formatting and compilation while keeping branch repair
  * specific to callers that expose semantic diagnostics.
@@ -136,10 +183,10 @@ function formatTagContent(inner, closingSlash) {
  * @param {object} lintOptions - Semantic and formatting options
  * @param {object} policy - Caller-specific repair policy
  * @param {boolean} policy.repairBranches - Allow corrections that activate previously skipped branches
- * @returns {{changed: boolean, content: string, diagnostics: object[]}} Proposed content and original diagnostics
+ * @returns {{changed: boolean, content: string, diagnostics: object[], formattingDiagnostic: (object|undefined)}} Proposed content and original diagnostics
  */
 export function processTemplate(originalContent, lintOptions, { repairBranches }) {
-    const options = {
+    const options = configureRules({
         ...DEFAULT_LINT_OPTIONS,
         ...Object.fromEntries(
             Object.entries(lintOptions).filter(([, value]) => value !== undefined),
@@ -150,13 +197,15 @@ export function processTemplate(originalContent, lintOptions, { repairBranches }
         ...(lintOptions.knownFilters === undefined
             ? {}
             : { knownFilters: [...lintOptions.knownFilters] }),
-    };
+    });
+    const formatting = options.severity.formatting;
+    let formattingDiagnostic;
     /**
      * Collected output segments — joined once at the end.
      * @type {string[]}
      */
     const segments = [];
-    const diagnostics = [];
+    const findings = [];
     const scanResult = scanTemplateTags(originalContent, options.async);
     /** Start of the current plain-text run (characters outside any tag). */
     let plainStart = 0;
@@ -175,8 +224,25 @@ export function processTemplate(originalContent, lintOptions, { repairBranches }
                 seenElse: tag.seenElse,
             },
         });
-        diagnostics.push(...safetyResult.diagnostics);
-        const formattedInner = formatTagContent(safetyResult.inner, tag.closingSlash);
+        findings.push(...safetyResult.diagnostics);
+        const formattedInner =
+            formatting === "off"
+                ? safetyResult.inner
+                : formatTagContent(safetyResult.inner, tag.closingSlash);
+        // Compare spacing independently so a semantic repair never promotes a warning to a formatting error.
+        if (formatting !== "off" && !formattingDiagnostic) {
+            const spacing =
+                tag.inner === safetyResult.inner
+                    ? formattedInner
+                    : formatTagContent(tag.inner, tag.closingSlash);
+            if (tag.inner !== spacing) {
+                formattingDiagnostic = createFormattingDiagnostic(tag.inner, spacing, {
+                    offset: tag.innerStart,
+                    source: originalContent,
+                    severity: formatting,
+                });
+            }
+        }
         segments.push(openDelimiter + formattedInner + closeDelimiter);
         plainStart = tag.end;
     }
@@ -185,7 +251,7 @@ export function processTemplate(originalContent, lintOptions, { repairBranches }
 
     const result = segments.join("");
     for (const finding of analyzeTemplateSafety({ options, scanResult })) {
-        diagnostics.push(finding);
+        findings.push(finding);
     }
     const compilation = analyzeTemplateCompilation({
         originalSource: originalContent,
@@ -195,8 +261,17 @@ export function processTemplate(originalContent, lintOptions, { repairBranches }
         tags: scanResult.tags,
         unclosedIndex: scanResult.unclosedIndex,
     });
-    diagnostics.push(...compilation.diagnostics);
+    findings.push(...compilation.diagnostics);
+    const diagnostics = [];
+    for (const finding of findings) {
+        const level = options.severity[finding.ruleId];
+        if (level !== "off") {
+            finding.severity = level === "warn" ? "warning" : "error";
+            diagnostics.push(finding);
+        }
+    }
     if (compilation.reject) {
+        formattingDiagnostic = undefined;
         for (const finding of diagnostics) {
             finding.fixable = false;
         }
@@ -211,5 +286,6 @@ export function processTemplate(originalContent, lintOptions, { repairBranches }
         changed: !compilation.reject && result !== originalContent,
         content: compilation.reject ? originalContent : result,
         diagnostics,
+        ...(formattingDiagnostic ? { formattingDiagnostic } : {}),
     };
 }

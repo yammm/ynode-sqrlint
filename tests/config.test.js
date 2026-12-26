@@ -422,3 +422,31 @@ test("preferred config takes precedence without merging or hiding errors", async
         );
     });
 });
+
+test("ordered rule overrides merge by identifier without retaining mutable settings", async () => {
+    await withTempDir(async (cwd) => {
+        const id = "no-unparenthesized-logical-or";
+        await writeConfig(cwd, {
+            extends: ["legacy"],
+            rules: { formatting: "warn", [id]: ["warn", { strategy: "nullish" }] },
+            overrides: [
+                { files: "**/*.sqrl", options: { rules: { "valid-filter": "off" } } },
+                {
+                    files: "special.sqrl",
+                    options: { extends: ["strict"], rules: { formatting: "error" } },
+                },
+            ],
+        });
+        const resolve = createLintOptionsResolver(await loadLintOptions({ cwd }), { cwd });
+        const special = resolve("special.sqrl");
+        assert.strictEqual(special.rules.formatting, "error");
+        assert.strictEqual(special.rules["valid-filter"], "off");
+        assert.deepStrictEqual(special.extends, ["strict"]);
+        special.rules[id][1].strategy = "parenthesize";
+        special.extends.push("format");
+        assert.deepStrictEqual(resolve("special.sqrl").extends, ["strict"]);
+        const other = resolve("other.sqrl");
+        assert.strictEqual(other.rules.formatting, "warn");
+        assert.deepStrictEqual(other.rules[id], ["warn", { strategy: "nullish" }]);
+    });
+});

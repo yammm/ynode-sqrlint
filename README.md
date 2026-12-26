@@ -12,7 +12,7 @@ A dedicated linter and formatter for Squirrelly (`.sqrl`) templates, built speci
 - **Semantic Guardrails:** Catches bare logical OR expressions, dead `elseif` spellings, output assignments, unsafe JSON rendering, invalid native branches, malformed templates, and optional project policies.
 - **Engine Validation:** Compiles each finalized template with Squirrelly so malformed JavaScript, comments, and helper structure fail during linting instead of at request time.
 - **Actionable Diagnostics:** Emits stable rule IDs with one-based line and column locations in text, JSON, and SARIF 2.1.0 reports.
-- **Read-Only Checks:** Fails CI pipelines with exit code `1` for formatting or semantic violations.
+- **Read-Only Checks:** Fails CI with exit code `1` for error-level findings. Warnings remain visible without failing CI.
 - **Quality of Life:** Automatically ignores `node_modules` by default and presents beautiful, colorized error logs and success reports.
 - **Automatic repairs:** `--fix` applies formatting and supported repairs, including corrections to misspelled conditional branches.
 - **Fast-Glob Powered:** Built-in `fast-glob` processing natively supports arbitrary inclusion and exclusion targeting.
@@ -48,7 +48,7 @@ You can use the linter either manually via `npx` or wire it directly into your `
 npx sqrlint "src/**/*.sqrl"
 ```
 
-If any files need formatting or contain semantic errors, diagnostics are logged to `stderr` and the process exits with a non-zero code (see [Exit Codes](#exit-codes)).
+Text diagnostics go to `stderr`. Only errors cause a nonzero [exit code](#exit-codes).
 
 ### Auto-Fix Formatting
 
@@ -56,7 +56,7 @@ If any files need formatting or contain semantic errors, diagnostics are logged 
 npx sqrlint "src/**/*.sqrl" --fix
 ```
 
-Applies formatting and automatic repairs. Review the diff first because correcting a misspelled branch can change which content renders. With compilation enabled, the CLI, API and Prettier preserve the entire original template if a proposed change would make a compilable template fail compilation. The CLI and API report the rejected change as non-fixable. Non-fixable findings, such as an assignment in an output tag, remain diagnostics and still produce exit code `1` after fix mode.
+Applies formatting and automatic repairs. Review the diff first because correcting a misspelled branch can change which content renders. With compilation enabled, the CLI, API and Prettier preserve the entire original template if a proposed change would make a compilable template fail compilation. The CLI and API report the rejected change as non-fixable. Unresolved error-level findings still produce exit code `1` after fix mode.
 
 ### JSON Reporting
 
@@ -140,8 +140,8 @@ Prints the installed package version and exits.
 
 | Code | Meaning                                                               |
 | ---- | --------------------------------------------------------------------- |
-| `0`  | All files are formatted and no semantic lint errors remain            |
-| `1`  | One or more files need formatting or have semantic lint errors        |
+| `0`  | No error-level findings remain. Warnings are allowed.                 |
+| `1`  | One or more formatting or semantic errors remain                      |
 | `2`  | Operational error (I/O failure, invalid arguments, permission denied) |
 
 ## Formatting Rules
@@ -165,7 +165,7 @@ Content outside `{{ ... }}` boundaries (HTML, CSS, JS) is never modified.
 
 ## Semantic Rules
 
-The default rules favor low-noise failures and semantics-preserving fixes.
+The table describes the default checks and available repairs. [Rule configuration](#rule-configuration) controls individual checks.
 
 | Rule ID | Behavior | Purpose |
 | --- | --- | --- |
@@ -257,7 +257,7 @@ console.log(result.content);
 console.log(result.diagnostics);
 ```
 
-`lintContent(source, options)` returns `{ changed, content, diagnostics }`. Library callers pass `LintOptions` directly; the exported `DEFAULT_LINT_OPTIONS` documents the defaults. The JSON config file and `--config` flag belong to the CLI, while the Prettier plugin has its own `sqrlLogicalOrFix` option and otherwise uses linter defaults. It reads neither CLI configuration filename.
+`lintContent(source, options)` returns `{ changed, content, diagnostics }` with an optional `formattingDiagnostic` for the first spacing difference. Library callers pass `LintOptions` directly; the exported `DEFAULT_LINT_OPTIONS` documents the defaults. The JSON config file and `--config` flag belong to the CLI, while the Prettier plugin has its own `sqrlLogicalOrFix` option and otherwise uses linter defaults. It reads neither CLI configuration filename.
 
 ### Parsing templates
 
@@ -313,6 +313,42 @@ npx sqrlint "src/**/*.sqrl" --config config/sqrlint.json
 - `forbidExecute` and `forbidSafe` support restricted surfaces such as templates compiled into browser JavaScript.
 - `compile` defaults to `true`; disable it only for projects that intentionally use nonstandard syntax the installed Squirrelly engine cannot compile.
 - `async` enables Squirrelly's async-template compilation mode for templates that legitimately contain `await`.
+
+### Rule configuration
+
+The v2 development API exports `ruleRegistry` (frozen descriptions and default severities) and `resolveRules(options)` (an independent map of effective levels). The existing `rules` export remains the ordered table of spacing patterns.
+
+```json
+{
+    "extends": ["recommended"],
+    "rules": {
+        "formatting": "warn",
+        "no-output-assignment": "error",
+        "no-safe-filter": "off",
+        "no-unparenthesized-logical-or": ["warn", { "strategy": "parenthesize" }]
+    },
+    "overrides": [
+        {
+            "files": "views/client/**/*.sqrl",
+            "options": { "rules": { "no-safe-filter": "error" } }
+        }
+    ]
+}
+```
+
+Use the identifiers in the semantic rules table plus `formatting`. The same settings work in `lintContent`. Unknown identifiers, unsupported options and invalid levels are configuration errors. The CLI exits with code 2 and the API throws a TypeError.
+
+| Level   | Behavior                                                                        |
+| ------- | ------------------------------------------------------------------------------- |
+| `off`   | Suppress the finding and its automatic repair. Other checks still run.          |
+| `warn`  | Report a warning. It does not fail CI. Eligible fixes still apply with `--fix`. |
+| `error` | Fail checks with exit code 1 when the finding remains.                          |
+
+Use `extends` to select complete presets. The last preset wins. `recommended` and `legacy` currently preserve the 1.x defaults. `strict` also rejects execution tags and safe filters and warns on implicit null output. `format` starts with spacing alone. Compilation still guards proposed changes even when the syntax diagnostic is off.
+
+Legacy opt-ins such as `forbidSafe: true` and `knownFilters` enable their checks after preset selection. Explicit `rules` entries win last. Enabling `known-filter` without a list accepts only built-ins. The logical OR rule accepts an optional strategy of `parenthesize` or `nullish` that overrides `logicalOrFix`. Matching overrides merge rules by identifier and replace a rule's complete setting. An override's `extends` replaces the preset list.
+
+JSON results keep semantic findings in `diagnostics` and expose the first spacing difference as `formattingDiagnostic`. Both use `warning` or `error` severity. Warning-only checks have status `warning` and count as successful. SARIF reports the same levels. The CLI checks the final content again after a fix.
 
 ### Per-Glob Overrides
 

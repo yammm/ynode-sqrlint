@@ -3,6 +3,7 @@ import { processTemplate } from "./engine.js";
 export { DEFAULT_LINT_OPTIONS } from "./config.js";
 export { rules } from "./engine.js";
 export { parseTemplate } from "./parser.js";
+export { resolveRules, ruleRegistry } from "./registry.js";
 
 /**
  * Tag-aware scanner that finds Squirrelly tag boundaries and normalises
@@ -13,7 +14,7 @@ export { parseTemplate } from "./parser.js";
  *
  * @param {string} originalContent - The raw file content
  * @param {object} [lintOptions] - Semantic lint options
- * @returns {{changed: boolean, content: string, diagnostics: object[]}} The formatted source, mutation state, and findings
+ * @returns {{changed: boolean, content: string, diagnostics: object[], formattingDiagnostic: (object|undefined)}} The formatted source, mutation state, and findings
  */
 export function lintContent(originalContent, lintOptions = {}) {
     return processTemplate(originalContent, lintOptions, { repairBranches: true });

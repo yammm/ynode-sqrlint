@@ -626,7 +626,10 @@ test("--stdin --report json uses the file-report schema on stderr", () => {
     assert.strictEqual(payload.fixedFiles, 0);
     assert.strictEqual(payload.lintErrors, 1);
     assert.strictEqual(payload.processingErrors, 0);
-    assert.deepStrictEqual(payload.results, [{ file: "<stdin>", status: "needs-formatting" }]);
+    assert.strictEqual(payload.results.length, 1);
+    assert.strictEqual(payload.results[0].file, "<stdin>");
+    assert.strictEqual(payload.results[0].status, "needs-formatting");
+    assert.strictEqual(payload.results[0].formattingDiagnostic.ruleId, "formatting");
 });
 
 test("--stdin --quiet suppresses JSON metadata but preserves formatted stdout", () => {

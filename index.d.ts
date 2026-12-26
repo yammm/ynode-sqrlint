@@ -12,14 +12,16 @@ export interface LintResult {
     content: string;
     /** Semantic problems with locations anchored to the original input */
     diagnostics: LintDiagnostic[];
+    /** First spacing change, independent of semantic repairs. */
+    formattingDiagnostic?: LintDiagnostic;
 }
 
 /** A semantic Squirrelly lint finding with a stable source location. */
 export interface LintDiagnostic {
     /** Stable rule identifier suitable for CI integrations */
-    ruleId: string;
-    /** Current diagnostics are errors that cause the CLI to exit with code 1 */
-    severity: "error";
+    ruleId: RuleId;
+    /** Warnings are reported without causing a nonzero CLI exit */
+    severity: "error" | "warning";
     /** Human-readable explanation and remediation */
     message: string;
     /** Zero-based UTF-16 index in the original input */
@@ -34,8 +36,43 @@ export interface LintDiagnostic {
     fixable: boolean;
 }
 
+/** Stable identifiers for built-in checks and formatting. */
+export type RuleId =
+    | "formatting"
+    | "known-filter"
+    | "no-ambiguous-leading-prefix"
+    | "no-execute-tag"
+    | "no-implicit-null-output"
+    | "no-output-assignment"
+    | "no-safe-filter"
+    | "no-unparenthesized-logical-or"
+    | "no-unsafe-raw-json"
+    | "valid-async-syntax"
+    | "valid-elif"
+    | "valid-filter"
+    | "valid-native-branch"
+    | "valid-squirrelly-syntax";
+export type RuleLevel = "off" | "warn" | "error";
+export type RulePreset = "recommended" | "legacy" | "strict" | "format";
+export type RuleSettings = {
+    [Id in RuleId]?: Id extends "no-unparenthesized-logical-or"
+        ? RuleLevel | readonly [RuleLevel, { strategy: "parenthesize" | "nullish" }]
+        : RuleLevel;
+};
+
+/** Frozen built-in descriptions and levels before project settings. */
+export const ruleRegistry: Readonly<
+    Record<RuleId, Readonly<{ description: string; defaultSeverity: RuleLevel }>>
+>;
+/** Resolve preset, legacy and per-rule settings into a fresh severity map. */
+export function resolveRules(options?: LintOptions): Record<RuleId, RuleLevel>;
+
 /** Optional semantic checks layered on top of the default formatter. */
 export interface LintOptions {
+    /** Ordered complete presets. Later presets take precedence. */
+    extends?: readonly RulePreset[] | undefined;
+    /** Per-rule settings take precedence over legacy opt-ins. */
+    rules?: RuleSettings | undefined;
     /** Check compilation and withhold changes that break a compilable template. Defaults to true. */
     compile?: boolean | undefined;
     /** Compile with Squirrelly's async-template mode. Defaults to false. */
