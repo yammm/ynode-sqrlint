@@ -38,10 +38,13 @@ const SUPPORTED_KEYS = new Set([
     "noImplicitNullOutput",
     "forbidExecute",
     "forbidSafe",
+    "project",
     "overrides",
 ]);
 
-const LINT_OPTION_KEYS = new Set([...SUPPORTED_KEYS].filter((key) => key !== "overrides"));
+const LINT_OPTION_KEYS = new Set(
+    [...SUPPORTED_KEYS].filter((key) => key !== "overrides" && key !== "project"),
+);
 const OVERRIDE_KEYS = new Set(["files", "excludedFiles", "options"]);
 
 const BOOLEAN_KEYS = ["compile", "async", "noImplicitNullOutput", "forbidExecute", "forbidSafe"];
@@ -67,6 +70,7 @@ const LOGICAL_OR_FIX_VALUES = new Set(["parenthesize", "nullish"]);
  * Loaded base options and their ordered path overrides.
  *
  * @typedef {object} LintConfiguration
+ * @property {object} [project] - Template discovery settings.
  * @property {LintOptions} options - Resolved base options.
  * @property {LintOverride[]} [overrides] - Ordered path-specific overrides.
  * @property {string} [path] - Absolute source configuration path when one was loaded.
@@ -155,6 +159,79 @@ function readNameList(config, key, configFilePath) {
     }
 
     return names;
+}
+
+export function projectPath(file) {
+    if (
+        typeof file !== "string" ||
+        !file ||
+        file.includes("\\") ||
+        file.includes("\0") ||
+        /^(?:\/|[A-Za-z]:)/u.test(file)
+    ) {
+        throw new TypeError("Expected a relative template path: " + file);
+    }
+    const key = path.posix.normalize(file);
+    if (key === "." || key === ".." || key.startsWith("../") || key.endsWith("/")) {
+        throw new TypeError("Expected a file inside the project root: " + file);
+    }
+    return key;
+}
+
+export function validateTemplates(templates) {
+    if (!templates || typeof templates !== "object" || Array.isArray(templates)) {
+        throw new TypeError(
+            "templates must be a map of registered names to project paths or null.",
+        );
+    }
+    return Object.fromEntries(
+        Object.entries(templates).map(([name, file]) => [
+            name,
+            file === null ? null : projectPath(file),
+        ]),
+    );
+}
+
+function readProject(value, configFilePath) {
+    if (!isPlainObject(value)) {
+        throw configError(configFilePath, "project must be an object.");
+    }
+    for (const name of Object.keys(value)) {
+        if (!["root", "include", "templates", "knownHelpers"].includes(name)) {
+            throw configError(configFilePath, "Unknown project option: " + name);
+        }
+    }
+    const { root = ".", include = ["**/*.sqrl"], templates = {} } = value;
+    if (typeof root !== "string" || !root.trim() || root.includes("\0")) {
+        throw configError(configFilePath, "project.root must be a non-empty directory path.");
+    }
+    const patterns = typeof include === "string" ? [include] : include;
+    if (
+        !Array.isArray(patterns) ||
+        !patterns.length ||
+        patterns.some(
+            (pattern) =>
+                typeof pattern !== "string" ||
+                !pattern.trim() ||
+                pattern.includes("\\") ||
+                pattern.split("/").includes("..") ||
+                /^(?:[!/]|[A-Za-z]:)/u.test(pattern),
+        )
+    ) {
+        throw configError(
+            configFilePath,
+            "project.include must contain positive root-relative glob patterns.",
+        );
+    }
+    try {
+        return {
+            root: path.resolve(path.dirname(configFilePath), root),
+            include: patterns,
+            templates: validateTemplates(templates),
+        };
+    } catch (error) {
+        throw configError(configFilePath, "project.templates: " + error.message, error);
+    }
 }
 
 /**
@@ -368,11 +445,35 @@ function validateConfig(parsed, configFilePath) {
     }
 
     const baseInput = Object.fromEntries(
-        Object.entries(parsed).filter(([key]) => key !== "overrides"),
+        Object.entries(parsed).filter(([key]) => LINT_OPTION_KEYS.has(key)),
     );
+    const project =
+        parsed.project === undefined ? undefined : readProject(parsed.project, configFilePath);
+    if (project && parsed.project.knownHelpers !== undefined) {
+        if (baseInput.knownHelpers !== undefined) {
+            throw configError(
+                configFilePath,
+                "Define knownHelpers once at the top level or in project.",
+            );
+        }
+        baseInput.knownHelpers = parsed.project.knownHelpers;
+    }
+    const options = validateLintOptions(baseInput, configFilePath);
+    const overrides = validateOverrides(parsed.overrides, configFilePath);
+    if (
+        !project &&
+        [options, ...overrides.map((o) => o.options)].some((layer) =>
+            ["resolve-include", "resolve-extends", "circular-include"].some((id) =>
+                ["error", "warn"].includes(layer.rules?.[id]),
+            ),
+        )
+    ) {
+        throw configError(configFilePath, "Dependency rules require a project object.");
+    }
     return {
-        options: validateLintOptions(baseInput, configFilePath),
-        overrides: validateOverrides(parsed.overrides, configFilePath),
+        ...(project ? { project } : {}),
+        options,
+        overrides,
     };
 }
 

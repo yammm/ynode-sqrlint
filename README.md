@@ -178,6 +178,9 @@ The table describes the default checks and available repairs. [Rule configuratio
 | `no-ambiguous-leading-prefix` | Mixed | Disambiguates leading regex output and rejects whitespace-obscured execution prefixes |
 | `no-output-assignment` | Report | Reports assignments and updates in output expressions, including grouped expressions, arrays, object values, computed keys, arithmetic and conditional branches. Call arguments and function bodies are excluded |
 | `no-unsafe-raw-json` | Report | Rejects raw `JSON.stringify(...)` and configured unsafe serializer output |
+| `known-helper` | Opt-in | Reports calls absent from the built-in and custom helper registry |
+| `resolve-include` / `resolve-extends` | Project | Reports missing literal include and layout targets |
+| `circular-include` | Project | Reports references participating in a dependency cycle |
 | `known-filter` | Opt-in | Reports filter names absent from the project's configured registry |
 | `no-implicit-null-output` | Opt-in | Adds `?? ""` to a bare optional-chain output expression |
 | `no-execute-tag` / `no-safe-filter` | Opt-in | Restricts execution or `safe` filters on sensitive template surfaces |
@@ -336,6 +339,28 @@ npx sqrlint "src/**/*.sqrl" --config config/sqrlint.json
 - `forbidExecute` and `forbidSafe` support restricted surfaces such as templates compiled into browser JavaScript.
 - `compile` defaults to `true`; disable it only for projects that intentionally use nonstandard syntax the installed Squirrelly engine cannot compile.
 - `async` enables Squirrelly's async-template compilation mode for templates that legitimately contain `await`.
+
+### Project configuration
+
+Enable dependency checks with a top-level `project` object in `.sqrlintrc.json`. For example, this configuration registers one layout on disk and one externally supplied partial.
+
+```json
+{
+    "project": {
+        "root": "src/views",
+        "include": ["**/*.sqrl"],
+        "templates": { "base": "layouts/main.sqrl", "remoteNav": null },
+        "knownHelpers": ["currency", "permission"]
+    },
+    "rules": { "circular-include": "warn" }
+}
+```
+
+Run `npx sqrlint "src/views/**/*.sqrl"` to check every matching file, or `npx sqrlint src/views/home.sqrl` to check one page against the same project. Both CLI names support these settings.
+
+- `root` defaults to the configuration file's directory. Relative roots resolve from that directory. `include` defaults to `**/*.sqrl` and accepts a positive root-relative glob or array of globs with forward slashes. Discovery skips hidden files, symlinks, `node_modules` and CLI ignores.
+- Selected files inside the root join the graph even when outside the discovery patterns. Only selected files receive reports or fixes. A file outside the root receives single-file checks. With `--stdin-filepath`, the editor buffer replaces its disk version for analysis. Anonymous stdin uses base options only.
+- Set `knownHelpers` either at the top level or inside `project`. Both provide the same base list. Per-file overrides can replace it or change rule levels. Keep discovery settings at the top level. See [Project analysis](#project-analysis) for lookup rules and limitations.
 
 ### Rule configuration
 

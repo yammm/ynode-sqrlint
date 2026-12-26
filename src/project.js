@@ -2,6 +2,7 @@ import { posix } from "node:path";
 
 import { parseExpressionAt } from "acorn";
 
+import { projectPath, validateTemplates } from "./config.js";
 import { processTemplate } from "./engine.js";
 import { scanTemplateTags } from "./parser.js";
 import { resolveRules } from "./registry.js";
@@ -54,23 +55,6 @@ export function collectReferences(source, scan) {
     }
     assignLocations(source, references);
     return references;
-}
-
-export function projectPath(file) {
-    if (
-        typeof file !== "string" ||
-        !file ||
-        file.includes("\\") ||
-        file.includes("\0") ||
-        /^(?:\/|[A-Za-z]:)/u.test(file)
-    ) {
-        throw new TypeError("Expected a relative template path: " + file);
-    }
-    const key = posix.normalize(file);
-    if (key === "." || key === ".." || key.startsWith("../") || key.endsWith("/")) {
-        throw new TypeError("Expected a file inside the project root: " + file);
-    }
-    return key;
 }
 
 function resolveTarget(file, ref, files, templates) {
@@ -153,20 +137,6 @@ function components(graph) {
         }
     }
     return labels;
-}
-
-export function validateTemplates(templates) {
-    if (!templates || typeof templates !== "object" || Array.isArray(templates)) {
-        throw new TypeError(
-            "templates must be a map of registered names to project paths or null.",
-        );
-    }
-    return Object.fromEntries(
-        Object.entries(templates).map(([name, file]) => [
-            name,
-            file === null ? null : projectPath(file),
-        ]),
-    );
 }
 
 export function linkProject(graph, templates = {}) {

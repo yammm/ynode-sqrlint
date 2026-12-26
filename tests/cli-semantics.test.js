@@ -444,3 +444,141 @@ test("disabled fixes leave files intact and invalid overrides fail before writin
         assert.strictEqual(readFileSync(file, "utf8"), input);
     });
 });
+
+test("project fixes report final offsets and leave unselected dependencies untouched", () => {
+    withTempDir((cwd) => {
+        const views = path.join(cwd, "views");
+        mkdirSync(views);
+        const base = '{{@include("page") /}}';
+        writeFileSync(path.join(views, "base.sqrl"), base);
+        const page = path.join(views, "page.sqrl");
+        writeFileSync(
+            page,
+            '{{@extends("layout")}}{{@money() /}}{{/extends}}{{@include("absent") /}}',
+        );
+        writeFileSync(
+            path.join(cwd, ".sqrlintrc.json"),
+            JSON.stringify({
+                project: {
+                    root: "views",
+                    knownHelpers: ["money"],
+                    templates: { layout: "base.sqrl" },
+                },
+                overrides: [
+                    {
+                        files: ["views/page.sqrl"],
+                        options: { rules: { "resolve-include": "warn" } },
+                    },
+                ],
+            }),
+        );
+        const result = runCli(["views/page.sqrl", "--fix", "--report", "json"], { cwd });
+        assert.equal(result.status, 1, result.stderr);
+        const { results } = JSON.parse(result.stdout);
+        assert.equal(results.length, 1);
+        assert.equal(results[0].status, "fixed-with-errors");
+        assert.deepEqual(
+            results[0].diagnostics.map((d) => [d.ruleId, d.severity]),
+            [
+                ["circular-include", "error"],
+                ["resolve-include", "warning"],
+            ],
+        );
+        const fixed = readFileSync(page, "utf8");
+        assert.equal(results[0].diagnostics[1].index, fixed.indexOf('"absent"'));
+        assert.equal(readFileSync(path.join(views, "base.sqrl"), "utf8"), base);
+        const sarif = runCli(["views/page.sqrl", "--report", "sarif"], { cwd });
+        assert.equal(sarif.status, 1);
+        assert.deepEqual(
+            JSON.parse(sarif.stdout).runs[0].results.map((r) => r.ruleId),
+            ["circular-include", "resolve-include"],
+        );
+    });
+});
+test("virtual stdin replaces disk contents in the graph and respects ignores and file overrides", () => {
+    withTempDir((cwd) => {
+        writeFileSync(path.join(cwd, "page.sqrl"), "");
+        writeFileSync(path.join(cwd, "part.sqrl"), '{{@ include("page") /}}');
+        writeFileSync(
+            path.join(cwd, ".sqrlintrc.json"),
+            JSON.stringify({
+                project: {},
+                knownHelpers: [],
+                rules: { "circular-include": "warn" },
+                overrides: [{ files: "page.sqrl", options: { knownHelpers: ["custom"] } }],
+            }),
+        );
+        const input = '{{@ include("part") /}}{{@ custom() /}}';
+        const args = ["--stdin", "--stdin-filepath", "page.sqrl", "--report", "json"];
+        const result = runCli(args, { cwd, input });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, input);
+        assert.equal(
+            JSON.parse(result.stderr).results[0].diagnostics[0].ruleId,
+            "circular-include",
+        );
+        const ignored = runCli([...args, "--ignore", "part.sqrl"], { cwd, input });
+        assert.equal(ignored.status, 1);
+        assert.equal(
+            JSON.parse(ignored.stderr).results[0].diagnostics[0].ruleId,
+            "resolve-include",
+        );
+        const anon = runCli(["--stdin", "--report", "json"], { cwd, input });
+        assert.deepEqual(
+            JSON.parse(anon.stderr).results[0].diagnostics.map((d) => d.ruleId),
+            ["known-helper"],
+        );
+    });
+});
+test("invalid project policies fail before writes", () => {
+    withTempDir((cwd) => {
+        const file = path.join(cwd, "page.sqrl");
+        writeFileSync(file, "{{it.x}}");
+        for (const config of [
+            { project: { include: ["../**"] } },
+            { project: { templates: { a: "../x" } } },
+            { knownHelpers: ["bad name"] },
+            { project: { knownHelpers: ["custom", "custom"] } },
+            { rules: { "resolve-extends": "warn" } },
+        ]) {
+            writeFileSync(path.join(cwd, ".sqrlintrc.json"), JSON.stringify(config));
+            const result = runCli(["page.sqrl", "--fix"], { cwd });
+            assert.equal(result.status, 2, result.stderr);
+            assert.match(result.stderr, /Invalid sqrlint configuration/u);
+            assert.equal(readFileSync(file, "utf8"), "{{it.x}}");
+        }
+    });
+});
+
+test("config-relative discovery limits the index and selected files still form a graph", () => {
+    withTempDir((cwd) => {
+        const dir = path.join(cwd, "config");
+        mkdirSync(dir);
+        mkdirSync(path.join(dir, "views"));
+        const config = path.join(dir, ".sqrl-lintrc.json");
+        writeFileSync(
+            config,
+            JSON.stringify({ project: { root: "views", include: "shared*.sqrl" } }),
+        );
+        for (const [name, source] of Object.entries({
+            a: '{{@ include("b") /}}{{@ include("shared") /}}',
+            b: '{{@ include("a") /}}',
+            shared: "",
+        })) {
+            writeFileSync(path.join(dir, "views", name + ".sqrl"), source);
+        }
+        const args = ["--config", config, "--report", "json", "config/views/a.sqrl"];
+        const single = runCli(args, { cwd });
+        assert.equal(single.status, 1);
+        assert.deepEqual(
+            JSON.parse(single.stdout).results[0].diagnostics.map((d) => d.ruleId),
+            ["resolve-include"],
+        );
+        const both = runCli([...args, "config/views/b.sqrl"], { cwd });
+        assert.equal(both.status, 1);
+        assert.deepEqual(
+            JSON.parse(both.stdout).results.map((r) => r.diagnostics.map((d) => d.ruleId)),
+            [["circular-include"], ["circular-include"]],
+        );
+    });
+});

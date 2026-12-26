@@ -14,12 +14,15 @@ import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 import fg from "fast-glob";
+import picomatch from "picomatch";
 import yargs from "yargs";
 import { hideBin } from "yargs/helpers";
 
 import { createLintOptionsResolver, loadLintOptions } from "./src/config.js";
-import { FORMATTING_RULE_ID } from "./src/engine.js";
+import { FORMATTING_RULE_ID, processTemplate } from "./src/engine.js";
 import { lintContent } from "./src/linter.js";
+import { scanTemplateTags } from "./src/parser.js";
+import { collectReferences, linkProject } from "./src/project.js";
 import { ruleRegistry } from "./src/registry.js";
 export { createFormattingDiagnostic, FORMATTING_RULE_ID } from "./src/engine.js";
 
@@ -613,18 +616,114 @@ function parseArguments() {
     return { argv, argumentError };
 }
 
+// Index unselected dependencies before any writes. Selected inputs contribute
+// their actual check or post-fix scan, including unsaved editor contents.
+async function prepareProject(project, selected, resolveOptions, ignore) {
+    if (!project) {
+        return undefined;
+    }
+    const { include, templates } = project;
+    const root = resolveCanonicalPath(project.root);
+    const inside = (key) => key !== ".." && !key.startsWith("../") && !path.isAbsolute(key);
+    // An absolute config path and the working directory may use different
+    // aliases for the same tree. Preserve virtual editor filenames.
+    const keys = new Map();
+    for (const file of selected) {
+        let key = path.relative(root, file).split(path.sep).join("/");
+        if (!inside(key)) {
+            const parent = resolveCanonicalPath(path.dirname(file));
+            key = path
+                .relative(root, path.join(parent, path.basename(file)))
+                .split(path.sep)
+                .join("/");
+        }
+        keys.set(file, key);
+    }
+    const selectedKeys = new Set(keys.values());
+    if (!(await fs.stat(root)).isDirectory()) {
+        throw new Error("Expected a project directory: " + root);
+    }
+    if (![...selectedKeys].some(inside)) {
+        return undefined;
+    }
+    const graph = new Map();
+    const matches = picomatch(include);
+    const ignored = picomatch(ignore);
+    const paths = fg.stream("**/*", {
+        cwd: root,
+        onlyFiles: true,
+        followSymbolicLinks: false,
+        ignore: ["**/node_modules/**"],
+    });
+    for await (const key of paths) {
+        if (selectedKeys.has(key) || !matches(key)) {
+            continue;
+        }
+        const file = path.resolve(root, key);
+        if (
+            ignored(normalizeGlobPattern(path.relative(process.cwd(), file))) ||
+            ignored(normalizeGlobPattern(file))
+        ) {
+            continue;
+        }
+        const source = await fs.readFile(file, "utf8");
+        graph.set(
+            key,
+            collectReferences(source, scanTemplateTags(source, resolveOptions(file).async)),
+        );
+    }
+    return {
+        lint(file, source, options) {
+            const key = keys.get(file);
+            const scanResult = scanTemplateTags(source, options.async);
+            if (inside(key)) {
+                graph.set(key, collectReferences(source, scanResult));
+            }
+            return processTemplate(source, options, { repairBranches: true, scanResult });
+        },
+        finish(entries) {
+            const check = linkProject(graph, templates);
+            for (const entry of entries) {
+                if (entry.status === "error") {
+                    continue;
+                }
+                const findings = check(keys.get(entry.file), resolveOptions(entry.file));
+                if (!findings.length) {
+                    continue;
+                }
+                entry.diagnostics = [...(entry.diagnostics ?? []), ...findings].sort(
+                    (a, b) => a.index - b.index,
+                );
+                if (!hasErrors(entry)) {
+                    if (findings.some((d) => d.severity === "error")) {
+                        entry.status =
+                            entry.status === "fixed" ? "fixed-with-errors" : "lint-error";
+                    } else if (entry.status === "unchanged") {
+                        entry.status = "warning";
+                    }
+                }
+            }
+        },
+    };
+}
+
+function lintInput(project, file, source, options) {
+    return project ? project.lint(file, source, options) : lintContent(source, options);
+}
+
 /**
  * Classify stdin and filesystem inputs using the same post-repair policy.
  * @param {string} file - Report path
  * @param {object} initial - First lint pass
  * @param {object} options - Effective options
  * @param {boolean} fix - Whether to report on the proposed output
+ * @param {object} [project] - Active project analysis
  * @returns {object} Per-file report entry
  */
-function reportEntry(file, initial, options, fix) {
+function reportEntry(file, initial, options, fix, project) {
     const written = fix && initial.changed;
     const { diagnostics, formattingDiagnostic } = written
-        ? lintContent(initial.content, options)
+        ? lintInput(project, file, initial.content, options)
         : initial;
     const errors = diagnostics.some((f) => f.severity === "error");
     let status = written ? "fixed" : "unchanged";
@@ -944,6 +1043,11 @@ async function run() {
         return;
     }
     const resolveLintOptions = createLintOptionsResolver(lintConfig);
+    const ignore = [
+        "**/node_modules/**",
+        ...(ignoredPatterns ?? []).map((pattern) => normalizeGlobPattern(pattern)),
+    ];
+    let project;
 
     /**
      * Stdin mode (`--stdin`): reads template content from stdin and writes
@@ -977,15 +1081,24 @@ async function run() {
         let input;
         try {
             input = await readStdin();
+            if (stdinFilepath !== undefined) {
+                project = await prepareProject(
+                    lintConfig.project,
+                    [filePath],
+                    resolveLintOptions,
+                    ignore,
+                );
+            }
         } catch (err) {
             emitConfigurationError(
-                `Failed to read stdin: ${err instanceof Error ? err.message : String(err)}`,
+                `Failed to read stdin or its project: ${err instanceof Error ? err.message : String(err)}`,
             );
             return;
         }
 
-        const initialLintResult = lintContent(input, lintOptions);
-        const entry = reportEntry(filePath, initialLintResult, lintOptions, fix);
+        const initialLintResult = lintInput(project, filePath, input, lintOptions);
+        const entry = reportEntry(filePath, initialLintResult, lintOptions, fix, project);
+        project?.finish([entry]);
         const hasLintError = hasErrors(entry);
         // Stdout remains the template data channel in every stdin mode.
         process.stdout.write(initialLintResult.content);
@@ -1066,10 +1179,7 @@ async function run() {
     }
 
     const patterns = globs.map((pattern) => normalizeGlobPattern(pattern));
-    const ignore = [
-        "**/node_modules/**",
-        ...(ignoredPatterns ?? []).map((pattern) => normalizeGlobPattern(pattern)),
-    ];
+
     let files;
     try {
         files = (await fg(patterns, { absolute: true, ignore })).sort();
@@ -1084,6 +1194,12 @@ async function run() {
         return;
     }
 
+    try {
+        project = await prepareProject(lintConfig.project, files, resolveLintOptions, ignore);
+    } catch (error) {
+        emitConfigurationError("Failed to index project: " + error.message);
+        return;
+    }
     const fileResults = new Array(files.length);
     let nextIndex = 0;
 
@@ -1099,9 +1215,9 @@ async function run() {
         try {
             const originalContent = await fs.readFile(file, "utf8");
             const lintOptions = resolveLintOptions(file);
-            const initialLintResult = lintContent(originalContent, lintOptions);
+            const initialLintResult = lintInput(project, file, originalContent, lintOptions);
 
-            const result = reportEntry(file, initialLintResult, lintOptions, fix);
+            const result = reportEntry(file, initialLintResult, lintOptions, fix, project);
             if (fix) {
                 if (initialLintResult.changed) {
                     await writeFileAtomically(file, initialLintResult.content);
@@ -1155,6 +1271,7 @@ async function run() {
         }),
     );
 
+    project?.finish(fileResults);
     let lintErrorCount = 0;
     let processingErrorCount = 0;
     let fixCount = 0;
