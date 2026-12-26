@@ -196,3 +196,23 @@ test("JSON and SARIF use UTF-16 coordinates across CR, LF and CRLF", () => {
         });
     }
 });
+
+test("compiler coordinates stay anchored to original closing tags in JSON and SARIF", () => {
+    const input = "Header\n{{@ if(true) }}x{{/each}}";
+    const index = input.indexOf("each");
+    const json = runCli(["--stdin", "--report", "json"], { input });
+    const [finding] = JSON.parse(json.stderr).results[0].diagnostics;
+    assert.deepStrictEqual([finding.index, finding.line, finding.column], [index, 2, 20]);
+    assert.match(finding.message, /line 2 col 20/u);
+    const sarif = runCli(["--stdin", "--report", "sarif"], { input });
+    const result = JSON.parse(sarif.stderr).runs[0].results.find(
+        (item) => item.ruleId === "valid-squirrelly-syntax",
+    );
+    assert.deepStrictEqual(result.locations[0].physicalLocation.region, {
+        startLine: 2,
+        startColumn: 20,
+        charOffset: index,
+    });
+    const fixed = runCli(["--stdin", "--fix", "--report", "json"], { input });
+    assert.strictEqual(JSON.parse(fixed.stderr).results[0].diagnostics[0].column, 21);
+});

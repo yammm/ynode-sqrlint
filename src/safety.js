@@ -672,6 +672,38 @@ function isOutputMutation(expression, asyncMode) {
             case "ConditionalExpression":
                 pending.push(node.test, node.consequent, node.alternate);
                 break;
+            case "ArrayExpression":
+                for (const element of node.elements) {
+                    if (element) {
+                        pending.push(element);
+                    }
+                }
+                break;
+            case "ObjectExpression":
+                for (const property of node.properties) {
+                    pending.push(property);
+                }
+                break;
+            case "Property":
+                if (node.computed) {
+                    pending.push(node.key);
+                }
+                pending.push(node.value);
+                break;
+            case "SpreadElement":
+                pending.push(node.argument);
+                break;
+            case "MemberExpression":
+                pending.push(node.object);
+                if (node.computed) {
+                    pending.push(node.property);
+                }
+                break;
+            case "CallExpression":
+            case "NewExpression":
+                // Evaluate the receiver, retaining the exclusion for call arguments.
+                pending.push(node.callee);
+                break;
             case "SequenceExpression":
             case "TemplateLiteral":
                 for (const part of node.expressions) {
@@ -1192,6 +1224,43 @@ function getCompileError(source, asyncMode) {
 }
 
 /**
+ * Find an original tag for engine failures without template coordinates.
+ * Generated JavaScript locations cannot be used as template offsets.
+ *
+ * @param {object[]} tags - Tags scanned before formatting
+ * @param {string} message - Concise engine error
+ * @param {boolean} asyncMode - Whether await is enabled
+ * @returns {number} Original tag start, or zero if no tag can be identified
+ */
+function inferErrorIndex(tags, message, asyncMode) {
+    const unclosed = /^unclosed helper "([^"]+)"/u.exec(message);
+    if (unclosed) {
+        const stack = [];
+        for (const tag of tags) {
+            const nesting = getTagNesting(tag.inner, tag.isTriple, asyncMode);
+            if (nesting.open) {
+                stack.push({ name: nesting.open, start: tag.start });
+            } else if (nesting.close) {
+                stack.pop();
+            }
+        }
+        return stack.findLast((entry) => entry.name === unclosed[1])?.start ?? 0;
+    }
+    if (message.startsWith("Bad template syntax")) {
+        for (const tag of tags) {
+            if (tag.isOutput && !tag.isTriple) {
+                const body = tag.inner.slice(tag.bodyStart, tag.bodyEnd);
+                const { expression } = splitExpressionAndFilters(body);
+                if (!parseJavaScriptExpression(expression, asyncMode)) {
+                    return tag.start;
+                }
+            }
+        }
+    }
+    return tags.length === 1 ? tags[0].start : 0;
+}
+
+/**
  * Validate the finalized template while keeping diagnostics anchored to the
  * original input. An error repaired by a safe fix is suppressed. If a fix
  * exposes a different engine error, it is reported at the start of the
@@ -1202,6 +1271,7 @@ function getCompileError(source, asyncMode) {
  * @param {string} compilation.finalizedSource - Formatted and safely fixed source
  * @param {boolean} compilation.enabled - Whether engine compilation is enabled
  * @param {boolean} compilation.asyncMode - Whether Squirrelly should compile an async template
+ * @param {object[]} compilation.tags - Original scanned tags
  * @param {number} [compilation.unclosedIndex] - Start of an unclosed tag found by the shared scan
  * @returns {{reject: boolean, diagnostics: object[]}} Whether to retain the input and any compile findings
  */
@@ -1210,6 +1280,7 @@ export function analyzeTemplateCompilation({
     finalizedSource,
     enabled,
     asyncMode,
+    tags,
     unclosedIndex,
 }) {
     if (!enabled) {
@@ -1231,12 +1302,18 @@ export function analyzeTemplateCompilation({
         return { reject: false, diagnostics: [] };
     }
 
-    const originalMessage =
-        originalError instanceof Error ? originalError.message : String(originalError ?? "");
+    const originalMessage = originalError ? compileErrorMessage(originalError) : "";
+    const proposedMessage = compileErrorMessage(finalizedError);
+    const location = / at line (\d+) col (\d+):$/u;
+    // Formatting can move a closing tag without changing the underlying error.
     const sameFailure =
-        originalError && compileErrorMessage(originalError) === compileErrorMessage(finalizedError);
-    const match = sameFailure ? / at line (\d+) col (\d+):/u.exec(originalMessage) : undefined;
-    const index = match ? indexFromLocation(originalSource, Number(match[1]), Number(match[2])) : 0;
+        originalError &&
+        originalMessage.replace(location, "") === proposedMessage.replace(location, "");
+    const message = sameFailure ? originalMessage : proposedMessage;
+    const match = sameFailure && location.exec(originalMessage);
+    const index = match
+        ? indexFromLocation(originalSource, Number(match[1]), Number(match[2]))
+        : inferErrorIndex(tags, message, asyncMode);
 
     return {
         reject: !originalError,
@@ -1246,7 +1323,7 @@ export function analyzeTemplateCompilation({
                 "valid-squirrelly-syntax",
                 !originalError
                     ? "Automatic changes withheld because the proposed template fails Squirrelly compilation."
-                    : `Squirrelly compile failed: ${compileErrorMessage(finalizedError)}`,
+                    : `Squirrelly compile failed: ${message}`,
             ),
         ],
     };

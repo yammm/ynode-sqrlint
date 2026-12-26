@@ -208,6 +208,7 @@ export function lintContent(originalContent, lintOptions = {}) {
         finalizedSource: result,
         enabled: options.compile,
         asyncMode: options.async,
+        tags: scanResult.tags,
         unclosedIndex: scanResult.unclosedIndex,
     });
     diagnostics.push(...compilation.diagnostics);

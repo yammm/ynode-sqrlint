@@ -64,7 +64,7 @@ Applies formatting plus safe semantic repairs. With compilation enabled, the CLI
 npx sqrlint "src/**/*.sqrl" --report json
 ```
 
-In file mode, this emits a machine-readable JSON summary to `stdout`, suitable for CI/log parsers. In `--stdin` mode, formatted template content uses `stdout`, so the JSON report is written to `stderr` instead. Both modes use the same summary schema: mode and success, aggregate file/error counts, concurrency and duration, plus a `results` array with per-file statuses and diagnostics. Each diagnostic includes `ruleId`, `severity`, `message`, `index`, `line`, `column`, and `fixable`. Indexes are zero-based UTF-16 offsets. Lines and UTF-16 columns start at one. LF, CRLF and CR each count as one line break. Check-mode locations refer to the invocation's original input. After `--fix` writes safe repairs, unresolved diagnostics are recalculated against the finalized file or stdout content.
+In file mode, this emits a machine-readable JSON summary to `stdout`, suitable for CI/log parsers. In `--stdin` mode, formatted template content uses `stdout`, so the JSON report is written to `stderr` instead. Both modes use the same summary schema: mode and success, aggregate file/error counts, concurrency and duration, plus a `results` array with per-file statuses and diagnostics. Each diagnostic includes `ruleId`, `severity`, `message`, `index`, `line`, `column`, and `fixable`. Indexes are zero-based UTF-16 offsets. Lines and UTF-16 columns start at one. LF, CRLF and CR each count as one line break. Check-mode locations refer to the invocation's original input. For compile errors without engine coordinates, sqrlint points to the responsible tag when identifiable and otherwise uses the start of the file. After `--fix` writes safe repairs, unresolved diagnostics are recalculated against the finalized file or stdout content.
 
 ### SARIF Reporting
 
@@ -176,7 +176,7 @@ The default rules favor low-noise failures and semantics-preserving fixes.
 | `valid-filter` | Report | Rejects empty or malformed filter segments |
 | `valid-async-syntax` | Report | Requires async compilation when a helper, block, or filter uses the `async` modifier |
 | `no-ambiguous-leading-prefix` | Mixed | Disambiguates leading regex output and rejects whitespace-obscured execution prefixes |
-| `no-output-assignment` | Report | Reports assignments and updates in output expressions, including grouped expressions, arithmetic and conditional branches. Call arguments and function bodies are excluded |
+| `no-output-assignment` | Report | Reports assignments and updates in output expressions, including grouped expressions, arrays, object values, computed keys, arithmetic and conditional branches. Call arguments and function bodies are excluded |
 | `no-unsafe-raw-json` | Report | Rejects raw `JSON.stringify(...)` and configured unsafe serializer output |
 | `known-filter` | Opt-in | Reports filter names absent from the project's configured registry |
 | `no-implicit-null-output` | Opt-in | Adds `?? ""` to a bare optional-chain output expression |

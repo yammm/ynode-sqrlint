@@ -793,3 +793,47 @@ test("dense diagnostics keep their original offsets across thousands of tags", (
     assert.strictEqual(diagnostics.at(-1).column, 4);
     assert.strictEqual(diagnostics.at(-1).index, 7999 * unit.length + 3);
 });
+
+test("evaluated container values, computed keys and receivers expose mutations", () => {
+    for (const expression of [
+        "[it.x++]",
+        "[it.x = 3][0]",
+        "({value: it.x++}).value",
+        "({[it.x++]: 1})[2]",
+        "it.values[it.x++]",
+        "it.values?.[it.x++]",
+        "(it.x = 3).toString()",
+        "[, ...[it.x++]][1]",
+    ]) {
+        const source = "{{ " + expression + " }}";
+        const data = { x: 2, values: ["a", "b", "c"] };
+        render(source, data);
+        assert.strictEqual(data.x, 3, source);
+        assert.deepStrictEqual(ruleIds(lintContent(source)), ["no-output-assignment"], source);
+    }
+    for (const expression of [
+        "[it.x, , 3]",
+        "({value: () => it.x++}).value",
+        "fn(it.x++)",
+        "it.values[it.x]",
+    ]) {
+        assert.deepStrictEqual(
+            ruleIds(lintContent("{{ " + expression + " }}", { compile: false })),
+            [],
+            expression,
+        );
+    }
+});
+
+test("locationless compilation failures identify the original invalid or unclosed tag", () => {
+    for (const [source, marker] of [
+        ["Header\n{{ it. }}", "{{ it."],
+        ["{{x}}\r\ncontent {{it.}}", "{{it."],
+        ["{{x}}\n{{@ if(true) }}body{{@ each(it.items) }}item{{/ each }}", "{{@ if"],
+        ["Header\n{{! const x = ; }}", "{{!"],
+    ]) {
+        const [finding] = diagnosticsFor(lintContent(source), "valid-squirrelly-syntax");
+        assert.strictEqual(finding.index, source.indexOf(marker), source);
+        assert.strictEqual(finding.line, 2);
+    }
+});
