@@ -2,7 +2,7 @@
 
 ## Supported versions
 
-Security fixes are provided for the latest published release. Node.js 22 and 24 are the recommended runtime lines. Node.js 20.19 remains tested only to preserve the current major-version compatibility contract and will be removed at the next major release because upstream support has ended.
+Security fixes are provided for the latest published release. Version 2 requires Node.js 22.13.0 or later and targets the 22.x, 24.x and 26.x release lines. Use a maintained, patched runtime. Node.js 20 support ends with sqrlint 1.x.
 
 ## Reporting a vulnerability
 

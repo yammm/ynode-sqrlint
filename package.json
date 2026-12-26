@@ -30,7 +30,7 @@
         "sqrl-lint": "cli.js"
     },
     "engines": {
-        "node": ">=20.19.0"
+        "node": ">=22.13.0"
     },
     "homepage": "https://github.com/yammm/ynode-sqrlint#readme",
     "repository": {

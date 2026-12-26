@@ -19,7 +19,7 @@ A dedicated linter and formatter for Squirrelly (`.sqrl`) templates, built speci
 
 ## Node.js support
 
-Use Node.js 20.19.x, 22.13.0 or later in the 22.x line, or 24.x. CI tests 20.19.0, 22.13.0 and 24.0.0. Node.js 20 remains tested only to preserve the current major-version contract even though upstream support has ended; use Node.js 22 or 24 for supported production deployments. A newly released Node.js major is not considered supported until it is added to CI, even when the open `engines` range admits it.
+Version 2 requires Node.js 22.13.0 or later. The supported release lines are 22.x from 22.13.0, 24.x and 26.x. CI targets 22.13.0, 24.0.0 and 26.0.0. The installed-package checks use the minimum version on Ubuntu and Windows. Support for future majors starts when they join the CI matrix.
 
 ## Installation
 
