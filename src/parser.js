@@ -103,10 +103,13 @@ export function scanTemplateTags(source, asyncMode = false) {
             asyncMode && (kind === "helper" || kind === "branch")
                 ? body.replace(/^async +/u, "")
                 : body;
-        const name = ["helper", "close", "branch"].includes(kind)
-            ? /^([A-Za-z_$][\w$.-]*)/u.exec(named)?.[1]
-            : undefined;
         const selfClosing = kind === "helper" && (closingSlash || /\/\s*$/u.test(body));
+        // Squirrelly consumes a trimmed name up to the arguments, result
+        // binding or filters. A helper name need not be a JS identifier.
+        const nameBody = selfClosing && !closingSlash ? named.replace(/\/\s*$/u, "") : named;
+        const name = ["helper", "close", "branch"].includes(kind)
+            ? nameBody.split(/[()|]|=>/u, 1)[0].trimEnd() || undefined
+            : undefined;
         const tag = {
             start,
             end: closeIndex + closeDelimiter.length,

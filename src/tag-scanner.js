@@ -1,4 +1,4 @@
-export const BLOCK_CLOSE_PATTERN = /^[ \t]*\/[ \t]*([A-Za-z_$][\w$.-]*)[ \t]*$/s;
+export const BLOCK_CLOSE_PATTERN = /^[ \t]*\/[ \t]*([^\s/()|{}]+(?:[ \t]+[^\s/()|{}]+)*)[ \t]*$/u;
 
 /** Sentinel returned when a tag can be read as either a block close or a regex expression. */
 export const AMBIGUOUS_CLOSE_DELIMITER = -2;

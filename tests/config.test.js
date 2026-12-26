@@ -450,3 +450,14 @@ test("ordered rule overrides merge by identifier without retaining mutable setti
         assert.deepStrictEqual(other.rules[id], ["warn", { strategy: "nullish" }]);
     });
 });
+
+test("helper registries preserve engine names independently of filter syntax", async () => {
+    await withTempDir(async (directory) => {
+        const knownHelpers = ["foo bar", "123", "café", "foo:bar"];
+        const configPath = await writeConfig(directory, { knownHelpers });
+        assert.deepStrictEqual(
+            (await loadLintOptions({ configPath })).options.knownHelpers,
+            knownHelpers,
+        );
+    });
+});

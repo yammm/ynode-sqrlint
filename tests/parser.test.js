@@ -84,3 +84,25 @@ test("diagnostic ranges isolate original tokens before repairs and nested mutati
         assert.equal(source.slice(finding.range.start, finding.range.end), text, source);
     }
 });
+
+test("helper names retain Unicode, digits, punctuation and internal whitespace", () => {
+    for (const name of ["café", "foo:bar", "123", "foo bar", "商品"]) {
+        const block = "{{@ " + name + "(it.x) }}yes{{/ " + name + " }}";
+        const { tags } = parseTemplate(block);
+        assert.deepEqual(
+            tags.map((t) => [t.name, t.matchingIndex]),
+            [
+                [name, 1],
+                [name, 0],
+            ],
+        );
+        const source = "😀{{@ async " + name + "() /}}";
+        assert.deepEqual(
+            lintContent(source, { async: true, knownHelpers: [name] }).diagnostics,
+            [],
+        );
+        const [d] = lintContent(source, { async: true, knownHelpers: ["foo", "caf"] }).diagnostics;
+        assert.equal(d.ruleId, "known-helper");
+        assert.equal(source.slice(d.range.start, d.range.end), name);
+    }
+});

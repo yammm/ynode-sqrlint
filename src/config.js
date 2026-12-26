@@ -142,7 +142,11 @@ function readNameList(config, key, configFilePath) {
                 `"${key}[${index}]" must not contain surrounding whitespace.`,
             );
         }
-        if (!/^[A-Za-z_$][\w$.-]*$/u.test(name)) {
+        const invalid =
+            kind === "helper"
+                ? /[()|\r\n]|=>|\}\}/u.test(name)
+                : !/^[A-Za-z_$][\w$.-]*$/u.test(name);
+        if (invalid) {
             throw configError(
                 configFilePath,
                 `"${key}[${index}]" must be a valid Squirrelly ${kind} name.`,

@@ -537,7 +537,7 @@ test("invalid project policies fail before writes", () => {
         for (const config of [
             { project: { include: ["../**"] } },
             { project: { templates: { a: "../x" } } },
-            { knownHelpers: ["bad name"] },
+            { knownHelpers: ["bad(name)"] },
             { project: { knownHelpers: ["custom", "custom"] } },
             { rules: { "resolve-extends": "warn" } },
         ]) {
