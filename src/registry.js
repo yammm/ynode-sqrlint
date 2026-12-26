@@ -1,5 +1,17 @@
 /** Built-in diagnostics and their default levels before project options. */
 export const ruleRegistry = Object.freeze({
+    "resolve-include": Object.freeze({
+        description: "Resolve static includes in the project.",
+        defaultSeverity: "error",
+    }),
+    "resolve-extends": Object.freeze({
+        description: "Resolve static layouts in the project.",
+        defaultSeverity: "error",
+    }),
+    "circular-include": Object.freeze({
+        description: "Detect circular includes and layout dependencies.",
+        defaultSeverity: "error",
+    }),
     formatting: Object.freeze({
         description: "Template formatting differs from the canonical output.",
         defaultSeverity: "error",

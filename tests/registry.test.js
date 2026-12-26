@@ -78,7 +78,13 @@ test("all semantic rules respect severity and suppression", () => {
         "valid-squirrelly-syntax": "{{ unfinished",
     };
     assert.deepEqual(
-        [...Object.keys(samples), "formatting"].sort(),
+        [
+            ...Object.keys(samples),
+            "formatting",
+            "resolve-include",
+            "resolve-extends",
+            "circular-include",
+        ].sort(),
         Object.keys(ruleRegistry).sort(),
     );
     for (const [id, input] of Object.entries(samples)) {

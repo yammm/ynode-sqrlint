@@ -3,6 +3,7 @@ import { processTemplate } from "./engine.js";
 export { DEFAULT_LINT_OPTIONS } from "./config.js";
 export { rules } from "./engine.js";
 export { parseTemplate } from "./parser.js";
+export { analyzeProject } from "./project.js";
 export { resolveRules, ruleRegistry } from "./registry.js";
 
 /**

@@ -1,4 +1,5 @@
 import {
+    analyzeProject,
     DEFAULT_LINT_OPTIONS,
     lintContent,
     parseTemplate,
@@ -46,3 +47,12 @@ result.formattingDiagnostic?.severity satisfies "warning" | "error" | undefined;
 lintContent("", { rules: { "unknown-rule": "warn" } });
 // @ts-expect-error Only logical OR accepts a strategy.
 lintContent("", { rules: { "valid-elif": ["warn", { strategy: "nullish" }] } });
+
+analyzeProject(
+    { "a.sqrl": "" },
+    {
+        knownHelpers: ["custom"],
+        templates: { external: null },
+        rules: { "circular-include": "warn" },
+    },
+)[0]?.references[0]?.target satisfies string | null | undefined;

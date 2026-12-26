@@ -275,6 +275,28 @@ console.log(tags[0].matchingIndex); // 2
 
 Ranges use zero-based UTF-16 offsets and an exclusive end. A tag's `range` includes its delimiters. `bodyRange` skips the prefix, leading spaces and closing controls. `expressionRange` ends before trailing whitespace and filters. Each filter's range covers its name. `parentIndex` identifies the enclosing helper, including on its closing tag. `matchingIndex` links matched open and close tags in both directions. Self-closing helpers have no match. If scanning stops early, `unresolved` gives the remaining range and a reason of `unclosed` or `ambiguous`. Use `lintContent` for validation.
 
+### Project analysis
+
+```js
+import { analyzeProject } from "@ynode/sqrlint";
+
+const results = analyzeProject(
+    {
+        "pages/home.sqrl": '{{@ extends("base") }}{{@ includeFile("../nav") /}}{{/ extends }}',
+        "layouts/main.sqrl": "{{@ currency(it.total) /}}",
+        "nav.sqrl": "",
+    },
+    { knownHelpers: ["currency"], templates: { base: "layouts/main.sqrl", remote: null } },
+);
+```
+
+Pass root-relative paths with forward slashes and the full source of each template. The API returns one lint result per file in path order, with additional `file` and `references` fields. Each reference includes the helper, decoded `specifier`, and the original quoted argument's UTF-16 range, index, line and column. Its `target` is a project path, `null` for a known external, or `undefined` for a missing template. No files are read by this API.
+
+- `include` and `extends` use exact names from `templates` first. Map a name to a project file or use `null` for a runtime registration. Other names default to root-relative paths with optional `.sqrl`. Names starting with `./` or `../` resolve from the caller.
+- `includeFile` and `extendsFile` search the caller's directory before the project root. A leading slash starts at the root. An extensionless filename gets `.sqrl`. Only indexed files can resolve.
+- Only literal first arguments count, including backtick strings without interpolation. Dynamic calls are skipped. Static edges count even inside conditional blocks, so deliberate recursion may need a rule override.
+- `resolve-include`, `resolve-extends` and `circular-include` default to errors during project analysis. Each edge in a cycle gets a finding, including self references. Disabling a rule suppresses its findings while keeping edges for other checks. Dependency findings never generate fixes. Single-template `lintContent` and Prettier do no dependency analysis.
+
 ## Lint Configuration
 
 Place `.sqrlintrc.json` in the working directory. The CLI falls back to the legacy `.sqrl-lintrc.json` only when the preferred file is absent. It never merges the files or skips an invalid configuration. An explicit `--config` selects only the specified file.

@@ -38,6 +38,9 @@ export interface LintDiagnostic {
 
 /** Stable identifiers for built-in checks and formatting. */
 export type RuleId =
+    | "resolve-include"
+    | "resolve-extends"
+    | "circular-include"
     | "formatting"
     | "known-helper"
     | "known-filter"
@@ -157,3 +160,26 @@ export interface ParsedTemplate {
 
 /** Scan template syntax without compilation or execution. */
 export function parseTemplate(source: string, options?: { async?: boolean }): ParsedTemplate;
+
+export interface TemplateReference {
+    helper: "include" | "extends" | "includeFile" | "extendsFile";
+    specifier: string;
+    /** Project path, null for registered externals, undefined for missing targets. */
+    target: string | null | undefined;
+    range: SourceRange;
+    index: number;
+    line: number;
+    column: number;
+}
+export interface ProjectResult extends LintResult {
+    file: string;
+    references: TemplateReference[];
+}
+export interface ProjectOptions extends LintOptions {
+    templates?: Readonly<Record<string, string | null>>;
+}
+/** Analyze root-relative POSIX paths without filesystem access. */
+export function analyzeProject(
+    files: Readonly<Record<string, string>>,
+    options?: ProjectOptions,
+): ProjectResult[];

@@ -182,10 +182,15 @@ export function createFormattingDiagnostic(
  * @param {string} originalContent - Unmodified source
  * @param {object} lintOptions - Semantic and formatting options
  * @param {object} policy - Caller-specific repair policy
+ * @param {object} [policy.scanResult] - Shared scan for project analysis
  * @param {boolean} policy.repairBranches - Allow corrections that activate previously skipped branches
  * @returns {{changed: boolean, content: string, diagnostics: object[], formattingDiagnostic: (object|undefined)}} Proposed content and original diagnostics
  */
-export function processTemplate(originalContent, lintOptions, { repairBranches }) {
+export function processTemplate(
+    originalContent,
+    lintOptions,
+    { repairBranches, scanResult: sharedScan },
+) {
     const options = configureRules({
         ...DEFAULT_LINT_OPTIONS,
         ...Object.fromEntries(
@@ -206,7 +211,7 @@ export function processTemplate(originalContent, lintOptions, { repairBranches }
      */
     const segments = [];
     const findings = [];
-    const scanResult = scanTemplateTags(originalContent, options.async);
+    const scanResult = sharedScan ?? scanTemplateTags(originalContent, options.async);
     /** Start of the current plain-text run (characters outside any tag). */
     let plainStart = 0;
 
