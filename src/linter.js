@@ -2,6 +2,7 @@ import { DEFAULT_LINT_OPTIONS } from "./config.js";
 import {
     analyzeTemplateCompilation,
     analyzeTemplateSafety,
+    assignLocations,
     fixTagSafety,
     getTagNesting,
     scanTemplateTags,
@@ -171,7 +172,6 @@ export function lintContent(originalContent, lintOptions = {}) {
         const openDelimiter = isTriple ? "{{{" : "{{";
         const closeDelimiter = isTriple ? "}}}" : "}}";
         const safetyResult = fixTagSafety({
-            source: originalContent,
             inner,
             innerStart,
             isTriple,
@@ -200,7 +200,9 @@ export function lintContent(originalContent, lintOptions = {}) {
     segments.push(originalContent.slice(plainStart));
 
     const result = segments.join("");
-    diagnostics.push(...analyzeTemplateSafety({ source: originalContent, options, scanResult }));
+    for (const finding of analyzeTemplateSafety({ source: originalContent, options, scanResult })) {
+        diagnostics.push(finding);
+    }
     const compilation = analyzeTemplateCompilation({
         originalSource: originalContent,
         finalizedSource: result,
@@ -217,6 +219,8 @@ export function lintContent(originalContent, lintOptions = {}) {
     diagnostics.sort(
         (left, right) => left.index - right.index || left.ruleId.localeCompare(right.ruleId),
     );
+
+    assignLocations(originalContent, diagnostics);
 
     return {
         changed: !compilation.reject && result !== originalContent,

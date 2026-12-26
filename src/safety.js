@@ -14,45 +14,50 @@ const TAG_PREFIXES = new Set(["@", "#", "!", "*", "/"]);
 const BUILT_IN_FILTERS = new Set(["e"]);
 
 /**
- * Convert an absolute source index into a one-based line and column.
+ * Attach one-based UTF-16 coordinates to sorted findings in one forward pass.
+ * Equal offsets share coordinates. CRLF counts as one line break.
  *
- * @param {string} source - Complete template source
- * @param {number} index - Zero-based source index
- * @returns {{line: number, column: number}}
+ * @param {string} source - Original template
+ * @param {Array<{index:number, line: (number|undefined), column: (number|undefined)}>} findings - Sorted diagnostics to update
+ * @returns {void}
  */
-function locate(source, index) {
+export function assignLocations(source, findings) {
+    let cursor = 0;
     let line = 1;
-    let column = 1;
-
-    for (let cursor = 0; cursor < Math.min(index, source.length); ++cursor) {
-        if (source[cursor] === "\n") {
-            ++line;
-            column = 1;
-        } else {
-            ++column;
+    let lineStart = 0;
+    let previousCR = false;
+    for (const finding of findings) {
+        const end = Math.min(finding.index, source.length);
+        while (cursor < end) {
+            const character = source[cursor++];
+            if (character === "\r" || character === "\n") {
+                if (character !== "\n" || !previousCR) {
+                    ++line;
+                }
+                lineStart = cursor;
+            }
+            previousCR = character === "\r";
         }
+        finding.line = line;
+        finding.column = cursor - lineStart + 1;
     }
-
-    return { line, column };
 }
 
 /**
- * Build a stable, machine-readable lint diagnostic.
+ * Build a diagnostic before sorting and assigning locations.
  *
- * @param {string} source - Complete template source
  * @param {number} index - Zero-based source index
  * @param {string} ruleId - Stable rule identifier
  * @param {string} message - Human-readable explanation
  * @param {boolean} [fixable=false] - Whether the returned content contains an automatic fix
- * @returns {{ruleId: string, severity: "error", message: string, index: number, line: number, column: number, fixable: boolean}}
+ * @returns {{ruleId: string, severity: "error", message: string, index: number, fixable: boolean}}
  */
-function diagnostic(source, index, ruleId, message, fixable = false) {
+function diagnostic(index, ruleId, message, fixable = false) {
     return {
         ruleId,
         severity: "error",
         message,
         index,
-        ...locate(source, index),
         fixable,
     };
 }
@@ -114,7 +119,7 @@ function describeTag(inner, isTriple) {
  * @param {string} inner - Text between the tag delimiters
  * @param {boolean} isTriple - Whether the tag used triple braces
  * @param {boolean} [asyncMode=false] - Whether async helper modifiers are active
- * @returns {{open: (string|undefined), close: (string|undefined), otherwise?: boolean}} Stack change
+ * @returns {{open: (string|undefined), close: (string|undefined), otherwise: (boolean|undefined)}} Stack change
  */
 export function getTagNesting(inner, isTriple, asyncMode = false) {
     const description = describeTag(inner, isTriple);
@@ -455,7 +460,6 @@ function rewriteLogicalOrAsNullish(expression, exposedOperators, asyncMode) {
  * Apply the small set of semantics-preserving source fixes to one tag.
  *
  * @param {object} tagFix - Tag fix inputs.
- * @param {string} tagFix.source - Complete original template source
  * @param {string} tagFix.inner - Original tag body
  * @param {number} tagFix.innerStart - Absolute start of the tag body
  * @param {boolean} tagFix.isTriple - Whether the tag used triple braces
@@ -465,7 +469,7 @@ function rewriteLogicalOrAsNullish(expression, exposedOperators, asyncMode) {
  * @param {boolean} [tagFix.context.seenElse] - Whether the helper already has an else branch
  * @returns {{inner: string, diagnostics: object[]}}
  */
-export function fixTagSafety({ source, inner, innerStart, isTriple, options, context = {} }) {
+export function fixTagSafety({ inner, innerStart, isTriple, options, context = {} }) {
     const diagnostics = [];
     let result = inner;
     let description = describeTag(result, isTriple);
@@ -476,7 +480,6 @@ export function fixTagSafety({ source, inner, innerStart, isTriple, options, con
     if (leadingWhitespace && result[controlStart + leadingWhitespace.length] === "!") {
         diagnostics.push(
             diagnostic(
-                source,
                 innerStart + controlStart + leadingWhitespace.length,
                 "no-ambiguous-leading-prefix",
                 "Whitespace before `!` still creates a Squirrelly execution tag. Use `{{! ... }}` for execution or parenthesize `(!expression)` for boolean output.",
@@ -505,7 +508,6 @@ export function fixTagSafety({ source, inner, innerStart, isTriple, options, con
                 /^(?:else[ \t]+if|elseif|elf)$/u.test(invalidBranch[1]);
             diagnostics.push(
                 diagnostic(
-                    source,
                     innerStart + description.bodyStart + asyncPrefix.length,
                     "valid-elif",
                     `Squirrelly only recognizes \`elif(...)\`; \`${normalizedSpelling}\` silently skips the branch.`,
@@ -538,7 +540,6 @@ export function fixTagSafety({ source, inner, innerStart, isTriple, options, con
                 .includes("}}");
             diagnostics.push(
                 diagnostic(
-                    source,
                     innerStart + description.bodyStart + regexStart,
                     "no-ambiguous-leading-prefix",
                     regexContainsCloseDelimiter
@@ -571,7 +572,6 @@ export function fixTagSafety({ source, inner, innerStart, isTriple, options, con
             const usesNullishFix = nullishExpression !== undefined;
             diagnostics.push(
                 diagnostic(
-                    source,
                     innerStart + description.bodyStart + logicalOr.index,
                     "no-unparenthesized-logical-or",
                     usesNullishFix
@@ -609,7 +609,6 @@ export function fixTagSafety({ source, inner, innerStart, isTriple, options, con
                 const expressionOffset = updatedBody.indexOf(expressionText);
                 diagnostics.push(
                     diagnostic(
-                        source,
                         innerStart + description.bodyStart + expressionOffset,
                         "no-implicit-null-output",
                         "Optional-chain output can render `undefined`; add an explicit fallback.",
@@ -886,7 +885,8 @@ function compileErrorMessage(error) {
 }
 
 /**
- * Convert a one-based line and column into an absolute source index.
+ * Convert Squirrelly's LF-only parser coordinates to an absolute index.
+ * assignLocations then handles all supported line endings for display.
  *
  * @param {string} source - Complete template source
  * @param {number} line - One-based line
@@ -929,7 +929,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
     if (unclosedIndex !== undefined) {
         diagnostics.push(
             diagnostic(
-                source,
                 unclosedIndex,
                 "valid-squirrelly-syntax",
                 "Unclosed Squirrelly tag; the rest of the file cannot be analyzed reliably.",
@@ -944,7 +943,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
     if (ambiguousIndex !== undefined && !options.compile) {
         diagnostics.push(
             diagnostic(
-                source,
                 ambiguousIndex,
                 "valid-squirrelly-syntax",
                 "Tag is ambiguous between a block close and a leading regex expression; it was left unchanged. Parenthesize the expression to disambiguate.",
@@ -965,7 +963,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
             if (logicalOr && !isCommentText) {
                 diagnostics.push(
                     diagnostic(
-                        source,
                         tag.innerStart + tag.bodyStart + logicalOr.index,
                         "no-unparenthesized-logical-or",
                         "A top-level `||` is parsed as a Squirrelly filter separator. Parenthesize the containing JavaScript expression.",
@@ -978,7 +975,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
             const expressionOffset = body.search(/\S/u);
             diagnostics.push(
                 diagnostic(
-                    source,
                     tag.innerStart + tag.bodyStart + Math.max(0, expressionOffset),
                     "no-output-assignment",
                     "Assignments and updates in output tags render their resulting value. Use an execution tag (`{{! ... }}`) for side effects.",
@@ -992,7 +988,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                 normalizedText.length > 60 ? `${normalizedText.slice(0, 57)}...` : normalizedText;
             diagnostics.push(
                 diagnostic(
-                    source,
                     tag.innerStart + tag.bodyStart + invalidFilter.index,
                     "valid-filter",
                     `A filter separator must be followed by a valid filter call; found \`${preview || "empty filter"}\`.`,
@@ -1004,7 +999,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
             if (filter.async && !options.async) {
                 diagnostics.push(
                     diagnostic(
-                        source,
                         tag.innerStart + tag.bodyStart + filter.index,
                         "valid-async-syntax",
                         `Async filter \`${filter.name}\` requires the \`async\` lint option.`,
@@ -1016,7 +1010,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
         if (options.forbidExecute && tag.isExecution) {
             diagnostics.push(
                 diagnostic(
-                    source,
                     tag.innerStart + tag.prefixIndex,
                     "no-execute-tag",
                     "Execution tags are forbidden by this project configuration.",
@@ -1031,7 +1024,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
             const filter = split.filters[safeFilterIndex];
             diagnostics.push(
                 diagnostic(
-                    source,
                     tag.innerStart + tag.bodyStart + filter.index,
                     "no-safe-filter",
                     "The `safe` filter is forbidden by this project configuration.",
@@ -1046,7 +1038,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                     const suggestion = suggestFilter(filter.name, options.knownFilters);
                     diagnostics.push(
                         diagnostic(
-                            source,
                             tag.innerStart + tag.bodyStart + filter.index,
                             "known-filter",
                             `Unknown Squirrelly filter \`${filter.name}\`.${suggestion ? ` Did you mean \`${suggestion}\`?` : ""}`,
@@ -1070,7 +1061,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                     : `the \`${unsafeFilter.name}\` filter`;
                 diagnostics.push(
                     diagnostic(
-                        source,
                         tag.innerStart + tag.bodyStart + (unsafeFilter?.index ?? 0),
                         "no-unsafe-raw-json",
                         `Rendering ${unsafeName} as raw output can permit a \`</script>\` breakout. Use a project-approved script-safe serializer.`,
@@ -1085,7 +1075,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
             if (hasAsyncModifier && !options.async) {
                 diagnostics.push(
                     diagnostic(
-                        source,
                         tag.innerStart + tag.bodyStart,
                         "valid-async-syntax",
                         "Async helpers require the `async` lint option.",
@@ -1106,7 +1095,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
             if (hasAsyncModifier && !options.async) {
                 diagnostics.push(
                     diagnostic(
-                        source,
                         tag.innerStart + tag.bodyStart,
                         "valid-async-syntax",
                         "Async blocks require the `async` lint option.",
@@ -1127,7 +1115,7 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                         branchName === "else" || branchName === "elif"
                             ? `\`${branchName}\` must belong to an open \`if\` helper.`
                             : `Block \`${branchName}\` must belong to an open helper.`;
-                    diagnostics.push(diagnostic(source, ruleIndex, "valid-native-branch", message));
+                    diagnostics.push(diagnostic(ruleIndex, "valid-native-branch", message));
                 } else if (currentHelper.name !== "if") {
                     continue;
                 } else if (invalidElifSpelling) {
@@ -1136,7 +1124,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                 } else if (branchName !== "else" && branchName !== "elif") {
                     diagnostics.push(
                         diagnostic(
-                            source,
                             ruleIndex,
                             "valid-native-branch",
                             `Unknown \`${branchName}\` block inside \`if\`; expected \`elif(...)\` or \`else\`.`,
@@ -1145,7 +1132,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                 } else if (branchName === "elif" && currentHelper.seenElse) {
                     diagnostics.push(
                         diagnostic(
-                            source,
                             ruleIndex,
                             "valid-native-branch",
                             "`elif` cannot appear after `else`.",
@@ -1154,7 +1140,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                 } else if (branchName === "else" && currentHelper.seenElse) {
                     diagnostics.push(
                         diagnostic(
-                            source,
                             ruleIndex,
                             "valid-native-branch",
                             "An `if` helper can contain only one `else` branch.",
@@ -1165,7 +1150,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                 if (branchName === "elif" && !branchMatch[2]?.trim()) {
                     diagnostics.push(
                         diagnostic(
-                            source,
                             ruleIndex,
                             "valid-native-branch",
                             "`elif` requires a condition.",
@@ -1175,7 +1159,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                 if (branchName === "else" && branchMatch[2] !== undefined) {
                     diagnostics.push(
                         diagnostic(
-                            source,
                             ruleIndex,
                             "valid-native-branch",
                             "`else` does not accept a condition.",
@@ -1259,7 +1242,6 @@ export function analyzeTemplateCompilation({
         reject: !originalError,
         diagnostics: [
             diagnostic(
-                originalSource,
                 index,
                 "valid-squirrelly-syntax",
                 !originalError

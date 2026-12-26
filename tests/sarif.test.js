@@ -177,3 +177,22 @@ test("SARIF represents operational failures as invocation notifications", () => 
     assert.strictEqual(invocation.executionSuccessful, false);
     assert.match(invocation.toolExecutionNotifications[0].message.text, /No files matched/u);
 });
+
+test("JSON and SARIF use UTF-16 coordinates across CR, LF and CRLF", () => {
+    const prefix = "first\r\nsecond\nthird\r😀";
+    const input = prefix + "{{it.x++}}";
+    const index = prefix.length + 2;
+    const json = runCli(["--stdin", "--report", "json"], { input });
+    const finding = JSON.parse(json.stderr).results[0].diagnostics[0];
+    assert.deepStrictEqual([finding.line, finding.column, finding.index], [4, 5, index]);
+    const sarif = runCli(["--stdin", "--report", "sarif"], { input });
+    const results = JSON.parse(sarif.stderr).runs[0].results;
+    assert.strictEqual(results.length, 2);
+    for (const result of results) {
+        assert.deepStrictEqual(result.locations[0].physicalLocation.region, {
+            startLine: 4,
+            startColumn: 5,
+            charOffset: index,
+        });
+    }
+});

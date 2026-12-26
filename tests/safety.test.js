@@ -4,6 +4,7 @@ import test from "node:test";
 import { helpers, render } from "squirrelly";
 
 import { lintContent } from "../src/linter.js";
+import { assignLocations } from "../src/safety.js";
 
 function ruleIds(result) {
     return result.diagnostics.map(({ ruleId }) => ruleId);
@@ -762,4 +763,33 @@ test("grouping and comments do not hide evaluated output mutations", () => {
         const result = lintContent("{{ " + expression + " }}");
         assert.strictEqual(diagnosticsFor(result, "no-output-assignment").length, 0, expression);
     }
+});
+
+test("location assignment visits each source character once even with repeated findings", () => {
+    const source = "a\r\nb\rc\n".repeat(500);
+    let reads = 0;
+    const tracked = new Proxy(source.split(""), {
+        get(target, key) {
+            if (key !== "length") {
+                ++reads;
+            }
+            return target[key];
+        },
+    });
+    const findings = Array.from({ length: source.length * 2 + 1 }, (_, i) => ({
+        index: Math.floor(i / 2),
+    }));
+    assignLocations(tracked, findings);
+    assert.ok(reads <= source.length);
+    assert.deepStrictEqual(findings.at(-1), { index: source.length, line: 1501, column: 1 });
+    assert.deepStrictEqual(findings[2], findings[3]);
+});
+
+test("dense diagnostics keep their original offsets across thousands of tags", () => {
+    const unit = "{{ it.x++ }}\r";
+    const { diagnostics } = lintContent(unit.repeat(8000), { compile: false });
+    assert.strictEqual(diagnostics.length, 8000);
+    assert.strictEqual(diagnostics.at(-1).line, 8000);
+    assert.strictEqual(diagnostics.at(-1).column, 4);
+    assert.strictEqual(diagnostics.at(-1).index, 7999 * unit.length + 3);
 });

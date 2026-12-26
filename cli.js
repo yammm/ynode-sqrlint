@@ -19,6 +19,7 @@ import { hideBin } from "yargs/helpers";
 
 import { createLintOptionsResolver, loadLintOptions } from "./src/config.js";
 import { lintContent } from "./src/linter.js";
+import { assignLocations } from "./src/safety.js";
 
 const require = createRequire(import.meta.url);
 const packageMetadata = require("./package.json");
@@ -81,25 +82,15 @@ export function createFormattingDiagnostic(original, formatted) {
         return null;
     }
 
-    let line = 1;
-    let column = 1;
-    for (let cursor = 0; cursor < index; ++cursor) {
-        if (original[cursor] === "\n") {
-            ++line;
-            column = 1;
-        } else {
-            ++column;
-        }
-    }
-    return {
+    const finding = {
         ruleId: FORMATTING_RULE_ID,
         severity: "error",
         message: FORMATTING_MESSAGE,
         index,
-        line,
-        column,
         fixable: true,
     };
+    assignLocations(original, [finding]);
+    return finding;
 }
 
 /**

@@ -66,7 +66,7 @@ Applies formatting plus safe semantic repairs. With compilation enabled, the CLI
 npx sqrlint "src/**/*.sqrl" --report json
 ```
 
-In file mode, this emits a machine-readable JSON summary to `stdout`, suitable for CI/log parsers. In `--stdin` mode, formatted template content uses `stdout`, so the JSON report is written to `stderr` instead. Both modes use the same summary schema: mode and success, aggregate file/error counts, concurrency and duration, plus a `results` array with per-file statuses and diagnostics. Each diagnostic includes `ruleId`, `severity`, `message`, `index`, `line`, `column`, and `fixable`. Check-mode locations refer to the invocation's original input. After `--fix` writes safe repairs, unresolved diagnostics are recalculated against the finalized file or stdout content.
+In file mode, this emits a machine-readable JSON summary to `stdout`, suitable for CI/log parsers. In `--stdin` mode, formatted template content uses `stdout`, so the JSON report is written to `stderr` instead. Both modes use the same summary schema: mode and success, aggregate file/error counts, concurrency and duration, plus a `results` array with per-file statuses and diagnostics. Each diagnostic includes `ruleId`, `severity`, `message`, `index`, `line`, `column`, and `fixable`. Indexes are zero-based UTF-16 offsets. Lines and UTF-16 columns start at one. LF, CRLF and CR each count as one line break. Check-mode locations refer to the invocation's original input. After `--fix` writes safe repairs, unresolved diagnostics are recalculated against the finalized file or stdout content.
 
 ### SARIF Reporting
 
