@@ -715,7 +715,11 @@ async function prepareProject(project, selected, resolveOptions, ignore) {
             return processTemplate(source, options, { repairBranches: true, scanResult });
         },
         finish(entries) {
-            const check = linkProject(graph, { ...discovered?.templates, ...templates });
+            const check = linkProject(
+                graph,
+                { ...discovered?.templates, ...templates },
+                { registeredOnly: Boolean(discovered) },
+            );
             for (const entry of entries) {
                 if (entry.status === "error") {
                     continue;

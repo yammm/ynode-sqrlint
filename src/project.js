@@ -14,7 +14,8 @@ const dependencyHelpers = new Set(["include", "extends", "includeFile", "extends
 // Keep the expression aligned with the original offsets after the helper name.
 function literalArgument(tag) {
     const offset = tag.nameStart + tag.name.length - 1;
-    const expression = "f" + tag.body.slice(offset + 1 - tag.innerStart - tag.bodyStart);
+    const expression =
+        "f" + tag.split.expression.slice(offset + 1 - tag.innerStart - tag.bodyStart);
     let call;
     try {
         call = parseExpressionAt(expression, 0, {
@@ -57,14 +58,14 @@ export function collectReferences(source, scan) {
     return references;
 }
 
-function resolveTarget(file, ref, files, templates) {
+function resolveTarget(file, ref, files, templates, registeredOnly) {
     const { specifier, helper } = ref;
     const fileHelper = helper.endsWith("File");
     if (!fileHelper && Object.hasOwn(templates, specifier)) {
         const alias = templates[specifier];
         return alias === null || files.has(alias) ? alias : undefined;
     }
-    if (!specifier) {
+    if (!specifier || (!fileHelper && registeredOnly)) {
         return undefined;
     }
     const rooted = specifier.startsWith("/");
@@ -139,11 +140,11 @@ function components(graph) {
     return labels;
 }
 
-export function linkProject(graph, templates = {}) {
+export function linkProject(graph, templates = {}, { registeredOnly = false } = {}) {
     const aliases = validateTemplates(templates);
     for (const [file, refs] of graph) {
         for (const ref of refs) {
-            ref.target = resolveTarget(file, ref, graph, aliases);
+            ref.target = resolveTarget(file, ref, graph, aliases, registeredOnly);
         }
     }
     const labels = components(graph);

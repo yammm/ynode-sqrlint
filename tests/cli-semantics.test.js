@@ -654,3 +654,46 @@ test("invalid or ignored registration modules stop discovery before fixes", () =
         assert.equal(JSON.parse(valid.stdout).results[0].status, "needs-formatting");
     });
 });
+
+test("discovery requires registered names for filtered calls while file helpers use the index", () => {
+    withTempDir((cwd) => {
+        mkdirSync(path.join(cwd, "partials"));
+        mkdirSync(path.join(cwd, "pages"));
+        writeFileSync(
+            path.join(cwd, "views.js"),
+            'import plugin from "@ynode/squirrellyify";app.register(plugin,{templates:"pages",partials:[{dir:"partials",namespace:"ui"}]});',
+        );
+        writeFileSync(path.join(cwd, "partials/nav.sqrl"), "nav");
+        writeFileSync(path.join(cwd, "pages/title.sqrl"), "title");
+        writeFileSync(
+            path.join(cwd, ".sqrlintrc.json"),
+            JSON.stringify({
+                project: {
+                    squirrellyify: "views.js",
+                    templates: { manual: "pages/title.sqrl", external: null },
+                },
+            }),
+        );
+        const input = [
+            '{{@ include("ui/nav") | e /}}',
+            '{{@ include("manual") /}}',
+            '{{@ include("external") /}}',
+            '{{@ includeFile("partials/nav") /}}',
+            '{{@ extendsFile("pages/title") }}{{/ extendsFile }}',
+            '{{@ include("partials/nav") | e /}}',
+            '{{@ extends("pages/title") | safe }}{{/ extends }}',
+        ].join("\n");
+        const run = runCli(["--stdin", "--stdin-filepath", "page.sqrl", "--report", "json"], {
+            cwd,
+            input,
+        });
+        assert.equal(run.status, 1, run.stderr);
+        assert.deepEqual(
+            JSON.parse(run.stderr).results[0].diagnostics.map((d) => [d.ruleId, d.line]),
+            [
+                ["resolve-include", 6],
+                ["resolve-extends", 7],
+            ],
+        );
+    });
+});

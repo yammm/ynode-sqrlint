@@ -94,3 +94,17 @@ test("long dependency chains are stack safe", () => {
     files["12000.sqrl"] = "";
     assert.ok(analyzeProject(files, { compile: false }).every((r) => !r.diagnostics.length));
 });
+
+test("filtered helpers retain literal ranges, missing targets and cycle edges", () => {
+    const source =
+        '😀{{@ async include("a|b", it) | e /}}{{@ extends("base") | safe }}body{{/ extends }}{{@ includeFile("self") | e /}}{{@ include(it.name) | e /}}';
+    const [result] = analyzeProject({ "self.sqrl": source }, { async: true });
+    assert.deepEqual(
+        result.references.map(({ range }) => source.slice(range.start, range.end)),
+        ['"a|b"', '"base"', '"self"'],
+    );
+    assert.deepEqual(
+        result.diagnostics.map((d) => d.ruleId),
+        ["resolve-include", "resolve-extends", "circular-include"],
+    );
+});
