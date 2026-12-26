@@ -34,22 +34,22 @@ export interface LintDiagnostic {
 
 /** Optional semantic checks layered on top of the default formatter. */
 export interface LintOptions {
-    /** Compile the finalized source with Squirrelly. Defaults to true. */
-    compile?: boolean;
+    /** Check compilation and withhold changes that break a compilable template. Defaults to true. */
+    compile?: boolean | undefined;
     /** Compile with Squirrelly's async-template mode. Defaults to false. */
-    async?: boolean;
+    async?: boolean | undefined;
     /** Repair exposed `||` by preserving it in parentheses or replacing it with `??`. */
-    logicalOrFix?: "parenthesize" | "nullish";
+    logicalOrFix?: "parenthesize" | "nullish" | undefined;
     /** Complete project filter registry; enables unknown-filter diagnostics. */
-    knownFilters?: readonly string[];
+    knownFilters?: readonly string[] | undefined;
     /** Serializer filters that must not be emitted through raw output. */
-    unsafeRawFilters?: readonly string[];
+    unsafeRawFilters?: readonly string[] | undefined;
     /** Add an empty-string fallback to bare optional-chain output. */
-    noImplicitNullOutput?: boolean;
+    noImplicitNullOutput?: boolean | undefined;
     /** Reject JavaScript execution tags for restricted template surfaces. */
-    forbidExecute?: boolean;
+    forbidExecute?: boolean | undefined;
     /** Reject the `safe` filter for restricted template surfaces. */
-    forbidSafe?: boolean;
+    forbidSafe?: boolean | undefined;
 }
 
 /** Immutable default semantic lint options. */

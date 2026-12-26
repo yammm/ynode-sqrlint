@@ -96,3 +96,9 @@ test("prettier rejects invalid logical-OR fix choices", async () => {
         },
     );
 });
+
+test("Prettier withholds changes that introduce compile errors", async () => {
+    const input = "{{it.x || }}";
+    assert.strictEqual(await format(input), input);
+    assert.strictEqual(await format("{{it.x/}}"), "{{ it.x/}}");
+});

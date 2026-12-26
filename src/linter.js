@@ -94,9 +94,10 @@ function applyFormattingRules(content) {
  * Applies the `rules` semantics — first matching rule wins.
  *
  * @param {string} inner - The text between the opening `{{` and closing `}}` delimiters.
+ * @param {boolean} closingSlash - Preserve an attached engine closing marker.
  * @returns {string} The normalised inner content.
  */
-function formatTagContent(inner) {
+function formatTagContent(inner, closingSlash) {
     const openingControl = inner[0] === "-" || inner[0] === "_" ? inner[0] : "";
     const contentStart = openingControl ? 1 : 0;
     const hasClosingControl =
@@ -124,7 +125,9 @@ function formatTagContent(inner) {
     const cleaned = formatted
         .replace(/^([@#!/*]?)[ \t]+(?=\r?\n)/u, "$1")
         .replace(/(\r?\n)[ \t]+$/u, "$1");
-    return openingControl + cleaned + closingControl;
+    return (
+        openingControl + (closingSlash ? cleaned.replace(/\/ $/u, "/") : cleaned) + closingControl
+    );
 }
 
 /**
@@ -141,7 +144,9 @@ function formatTagContent(inner) {
 export function lintContent(originalContent, lintOptions = {}) {
     const options = {
         ...DEFAULT_LINT_OPTIONS,
-        ...lintOptions,
+        ...Object.fromEntries(
+            Object.entries(lintOptions).filter(([, value]) => value !== undefined),
+        ),
         unsafeRawFilters: [
             ...(lintOptions.unsafeRawFilters ?? DEFAULT_LINT_OPTIONS.unsafeRawFilters),
         ],
@@ -171,16 +176,21 @@ export function lintContent(originalContent, lintOptions = {}) {
             innerStart,
             isTriple,
             options,
-            context: { parentHelper: helperStack.at(-1) },
+            context: {
+                parentHelper: helperStack.at(-1)?.name,
+                seenElse: helperStack.at(-1)?.seenElse,
+            },
         });
         diagnostics.push(...safetyResult.diagnostics);
-        const formattedInner = formatTagContent(safetyResult.inner);
+        const formattedInner = formatTagContent(safetyResult.inner, tag.closingSlash);
         const nesting = getTagNesting(safetyResult.inner, isTriple, options.async);
         if (nesting.close) {
             helperStack.pop();
         }
         if (nesting.open) {
-            helperStack.push(nesting.open);
+            helperStack.push({ name: nesting.open, seenElse: false });
+        } else if (nesting.otherwise && helperStack.length) {
+            helperStack.at(-1).seenElse = true;
         }
 
         segments.push(openDelimiter + formattedInner + closeDelimiter);
@@ -191,22 +201,26 @@ export function lintContent(originalContent, lintOptions = {}) {
 
     const result = segments.join("");
     diagnostics.push(...analyzeTemplateSafety({ source: originalContent, options, scanResult }));
-    diagnostics.push(
-        ...analyzeTemplateCompilation({
-            originalSource: originalContent,
-            finalizedSource: result,
-            enabled: options.compile,
-            asyncMode: options.async,
-            unclosedIndex: scanResult.unclosedIndex,
-        }),
-    );
+    const compilation = analyzeTemplateCompilation({
+        originalSource: originalContent,
+        finalizedSource: result,
+        enabled: options.compile,
+        asyncMode: options.async,
+        unclosedIndex: scanResult.unclosedIndex,
+    });
+    diagnostics.push(...compilation.diagnostics);
+    if (compilation.reject) {
+        for (const finding of diagnostics) {
+            finding.fixable = false;
+        }
+    }
     diagnostics.sort(
         (left, right) => left.index - right.index || left.ruleId.localeCompare(right.ruleId),
     );
 
     return {
-        changed: result !== originalContent,
-        content: result,
+        changed: !compilation.reject && result !== originalContent,
+        content: compilation.reject ? originalContent : result,
         diagnostics,
     };
 }

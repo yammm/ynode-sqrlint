@@ -652,3 +652,28 @@ test("--stdin JSON configuration errors preserve stdout as the content channel",
     assert.strictEqual(payload.success, false);
     assert.strictEqual(payload.processingErrors, 1);
 });
+
+test("fix preserves the original file and stdin when a proposed repair breaks compilation", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "sqrlint-guard-"));
+    const file = path.join(dir, "example.sqrl");
+    const input = "{{it.x || }}";
+    try {
+        writeFileSync(file, input);
+        for (const stdin of [false, true]) {
+            const result = runCli(["--fix", "--report", "json", stdin ? "--stdin" : file], {
+                input,
+            });
+            assert.strictEqual(result.status, 1);
+            assert.strictEqual(stdin ? result.stdout : readFileSync(file, "utf8"), input);
+            const report = JSON.parse(stdin ? result.stderr : result.stdout);
+            assert.strictEqual(report.fixedFiles, 0);
+            assert.ok(
+                report.results[0].diagnostics.some(
+                    (d) => d.ruleId === "valid-squirrelly-syntax" && !d.fixable,
+                ),
+            );
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});

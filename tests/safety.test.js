@@ -1,7 +1,7 @@
 import assert from "node:assert";
 import test from "node:test";
 
-import { render } from "squirrelly";
+import { helpers, render } from "squirrelly";
 
 import { lintContent } from "../src/linter.js";
 
@@ -131,7 +131,8 @@ test("nullish mode falls back to parser protection for OR-like syntax it cannot 
 test("nullish mode does not claim a partial JavaScript parse as a successful rewrite", () => {
     const result = lintContent("{{ it.a || it.b garbage }}", { logicalOrFix: "nullish" });
 
-    assert.strictEqual(result.content, "{{ (it.a || it.b garbage) }}");
+    assert.strictEqual(result.content, "{{ it.a || it.b garbage }}");
+    assert.ok(result.diagnostics.every((finding) => !finding.fixable));
     assert.deepStrictEqual(ruleIds(result), [
         "valid-squirrelly-syntax",
         "no-unparenthesized-logical-or",
@@ -681,4 +682,58 @@ test("ambiguous tags are reported even when engine compilation is disabled", () 
         assert.deepStrictEqual(ruleIds(result), ["valid-squirrelly-syntax"]);
         assert.match(result.diagnostics[0].message, /ambiguous/iu);
     }
+});
+
+test("undefined options preserve compilation defaults and explicit false opts out", () => {
+    const input = "{{ it. }}";
+    assert.deepStrictEqual(lintContent(input, { compile: undefined }), lintContent(input));
+    assert.deepStrictEqual(ruleIds(lintContent(input, { compile: true })), [
+        "valid-squirrelly-syntax",
+    ]);
+    assert.deepStrictEqual(ruleIds(lintContent(input, { compile: false })), []);
+});
+
+test("attached closing markers preserve rendering, filters and controls", () => {
+    helpers.define("lintDemo", () => "<b>");
+    for (const input of [
+        "{{it.x/}}",
+        "{{it.x | e/}}",
+        "{{it.x | e/-}}\nnext",
+        "{{it.x | e/_}}  next",
+        "{{@lintDemo() | e/}}",
+        "{{it.x / 2}}",
+        "{{it.x /* note */}}",
+    ]) {
+        const result = lintContent(input, { knownFilters: [] });
+        assert.deepStrictEqual(result.diagnostics, [], input);
+        assert.strictEqual(render(result.content, { x: 2 }), render(input, { x: 2 }), input);
+        assert.strictEqual(lintContent(result.content).changed, false);
+    }
+    assert.deepStrictEqual(
+        ruleIds(lintContent("{{@ lintDemo() | safe /}}", { forbidSafe: true })),
+        ["no-safe-filter"],
+    );
+    assert.deepStrictEqual(
+        ruleIds(lintContent("{{@ lintDemo() | missing(1) /}}", { knownFilters: [] })),
+        ["known-filter"],
+    );
+});
+
+test("invalid elif candidates are never offered as repairs", () => {
+    for (const branch of [
+        "{{# elseif() }}",
+        "{{# elf( ) }}",
+        "{{# elseif(it.) }}",
+        "{{# else }}x{{# else if(it.x) }}",
+    ]) {
+        const input = "{{@ if(false) }}a" + branch + "b{{/ if }}";
+        for (const compile of [true, false]) {
+            const result = lintContent(input, { compile });
+            assert.strictEqual(result.content, input);
+            assert.strictEqual(diagnosticsFor(result, "valid-elif")[0].fixable, false);
+        }
+    }
+    const nested =
+        "{{@ if(true) }}{{# else }}{{@ if(false) }}{{# elseif(true) }}ok{{/ if }}{{/ if }}";
+    assert.match(lintContent(nested).content, /# elif/u);
 });

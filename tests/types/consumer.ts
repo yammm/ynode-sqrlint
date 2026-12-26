@@ -27,3 +27,5 @@ rules.push({ name: "unsafe", pattern: /.*/u, replacement: "" });
 
 void [DEFAULT_LINT_OPTIONS, diagnostics, immutableRules, languages, options, parsers, printers];
 metadata.name satisfies string;
+
+lintContent("{{ it. }}", { compile: undefined, knownFilters: undefined });

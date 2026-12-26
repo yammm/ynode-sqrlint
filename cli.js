@@ -1122,14 +1122,15 @@ async function run() {
             const lintOptions = resolveLintOptions(file);
             const initialLintResult = lintContent(originalContent, lintOptions);
 
+            const finalizedLintResult =
+                fix && initialLintResult.changed
+                    ? lintContent(initialLintResult.content, lintOptions)
+                    : initialLintResult;
+            const diagnostics = finalizedLintResult.diagnostics;
+
             if (fix && initialLintResult.changed) {
                 await writeFileAtomically(file, initialLintResult.content);
             }
-
-            const finalizedLintResult = fix
-                ? lintContent(initialLintResult.content, lintOptions)
-                : initialLintResult;
-            const diagnostics = finalizedLintResult.diagnostics;
 
             if (fix) {
                 return {

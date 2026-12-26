@@ -58,7 +58,7 @@ If any files need formatting or contain semantic errors, diagnostics are logged 
 npx sqrlint "src/**/*.sqrl" --fix
 ```
 
-Applies formatting plus safe semantic repairs. Non-fixable findings, such as an assignment in an output tag, remain diagnostics and still produce exit code `1` after fix mode.
+Applies formatting plus safe semantic repairs. With compilation enabled, the CLI, API and Prettier preserve the entire original template if a proposed change would make a compilable template fail compilation. The CLI and API report the rejected change as non-fixable. Non-fixable findings, such as an assignment in an output tag, remain diagnostics and still produce exit code `1` after fix mode.
 
 ### JSON Reporting
 
@@ -157,6 +157,8 @@ The linter enforces consistent spacing inside Squirrelly tag boundaries. Rules a
 | Raw output          | `{{*rawHtml}}`        | `{{* rawHtml }}`        |
 | Whitespace controls | `{{-name-}}`          | `{{- name -}}`          |
 
+An attached closing slash stays adjacent to the delimiter or whitespace control. In `{{@ demo() | e /}}`, the filter name is `e`.
+
 Content outside `{{ ... }}` boundaries (HTML, CSS, JS) is never modified.
 
 ## Semantic Rules
@@ -166,7 +168,7 @@ The default rules favor low-noise failures and semantics-preserving fixes.
 | Rule ID | Behavior | Purpose |
 | --- | --- | --- |
 | `no-unparenthesized-logical-or` | Fix | Protects top-level `\|\|` with parentheses or the configured nullish rewrite |
-| `valid-elif` | Fix | Rewrites `else if(...)`, `elseif(...)`, and `elf(...)` to Squirrelly's recognized `elif(...)` |
+| `valid-elif` | Fix | Rewrites `else if(...)`, `elseif(...)`, and `elf(...)` to Squirrelly's recognized `elif(...)` only inside an open `if`, before `else`, with a valid condition |
 | `valid-squirrelly-syntax` | Report | Reports unclosed tags and failures from `Squirrelly.compile()` |
 | `valid-native-branch` | Report | Rejects orphaned, duplicate, missing-condition, or out-of-order native branches |
 | `valid-filter` | Report | Rejects empty or malformed filter segments |
@@ -318,7 +320,7 @@ Because this is a standard ecosystem plugin, you can easily wire it into your `@
 
 ### Literal Opening Double-Braces and Custom Delimiters
 
-The tag-aware scanner treats every `{{` sequence as the start of a Squirrelly tag and does not support custom tag delimiters. If a template needs to emit a literal opening double-brace or embed foreign Vue.js or Handlebars syntax, move the content to a partial that the linter does not process or exclude it with `--ignore`. Disabling engine compilation does not disable the tag scanner. Leading regex expressions are parenthesized when that is unambiguous; delimiter-containing or irreducibly ambiguous regex/block-close sequences are reported and left unchanged.
+The tag-aware scanner treats every `{{` sequence as the start of a Squirrelly tag and does not support custom tag delimiters. If a template needs to emit a literal opening double-brace or embed foreign Vue.js or Handlebars syntax, move the content to a partial that the linter does not process or exclude it with `--ignore`. Disabling engine compilation also opts out of the compilation safeguard. The tag scanner still runs. When calling `lintContent`, passing `undefined` for an option keeps its default. Leading regex expressions are parenthesized when that is unambiguous; delimiter-containing or irreducibly ambiguous regex/block-close sequences are reported and left unchanged.
 
 ## License
 

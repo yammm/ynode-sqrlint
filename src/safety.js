@@ -62,11 +62,11 @@ function diagnostic(source, index, ruleId, message, fixable = false) {
  *
  * @param {string} inner - Text between the tag delimiters
  * @param {boolean} isTriple - Whether the tag used triple braces
- * @returns {{prefix: string, prefixIndex: number, bodyStart: number, bodyEnd: number, isOutput: boolean, isExecution: boolean}}
+ * @returns {{prefix: string, prefixIndex: number, closingSlash: boolean, bodyStart: number, bodyEnd: number, isOutput: boolean, isExecution: boolean}}
  */
 function describeTag(inner, isTriple) {
     let contentStart = inner[0] === "-" || inner[0] === "_" ? 1 : 0;
-    const bodyEnd = inner.at(-1) === "-" || inner.at(-1) === "_" ? inner.length - 1 : inner.length;
+    let bodyEnd = inner.at(-1) === "-" || inner.at(-1) === "_" ? inner.length - 1 : inner.length;
 
     while (contentStart < bodyEnd && /\s/u.test(inner[contentStart])) {
         ++contentStart;
@@ -81,6 +81,16 @@ function describeTag(inner, isTriple) {
         candidatePrefix === "/" && !BLOCK_CLOSE_PATTERN.test(contentWithoutControls)
             ? ""
             : candidatePrefix;
+    // The engine consumes an attached slash before the closing control.
+    // Keep regex literals and JavaScript comment terminators in the payload.
+    const closingSlash =
+        bodyEnd > contentStart &&
+        inner[bodyEnd - 1] === "/" &&
+        inner[bodyEnd - 2] !== "*" &&
+        inner[contentStart] !== "/";
+    if (closingSlash) {
+        --bodyEnd;
+    }
     const prefixIndex = prefix ? contentStart : -1;
     let bodyStart = prefix ? contentStart + 1 : contentStart;
     while (bodyStart < bodyEnd && /\s/u.test(inner[bodyStart])) {
@@ -90,6 +100,7 @@ function describeTag(inner, isTriple) {
     return {
         prefix,
         prefixIndex,
+        closingSlash,
         bodyStart,
         bodyEnd,
         isOutput: isTriple || prefix === "" || prefix === "*",
@@ -103,16 +114,19 @@ function describeTag(inner, isTriple) {
  * @param {string} inner - Text between the tag delimiters
  * @param {boolean} isTriple - Whether the tag used triple braces
  * @param {boolean} [asyncMode=false] - Whether async helper modifiers are active
- * @returns {{open: (string|undefined), close: (string|undefined)}} Stack change
+ * @returns {{open: (string|undefined), close: (string|undefined), otherwise?: boolean}} Stack change
  */
 export function getTagNesting(inner, isTriple, asyncMode = false) {
     const description = describeTag(inner, isTriple);
     const body = inner.slice(description.bodyStart, description.bodyEnd).trim();
 
-    if (description.prefix === "@" && !/\/\s*$/u.test(body)) {
+    if (description.prefix === "@" && !description.closingSlash && !/\/\s*$/u.test(body)) {
         const helperBody = asyncMode ? body.replace(/^async +/u, "") : body;
         const match = /^([A-Za-z_$][\w$.-]*)/u.exec(helperBody);
         return match ? { open: match[1] } : {};
+    }
+    if (description.prefix === "#" && /^(?:async +)?else(?:\s*\(|$)/u.test(body)) {
+        return { otherwise: true };
     }
     if (description.prefix === "/") {
         const match = /^([A-Za-z_$][\w$.-]*)/u.exec(body);
@@ -448,6 +462,7 @@ function rewriteLogicalOrAsNullish(expression, exposedOperators, asyncMode) {
  * @param {object} tagFix.options - Normalized lint options
  * @param {object} [tagFix.context] - Surrounding template context
  * @param {string} [tagFix.context.parentHelper] - Innermost open helper name
+ * @param {boolean} [tagFix.context.seenElse] - Whether the helper already has an else branch
  * @returns {{inner: string, diagnostics: object[]}}
  */
 export function fixTagSafety({ source, inner, innerStart, isTriple, options, context = {} }) {
@@ -479,10 +494,15 @@ export function fixTagSafety({ source, inner, innerStart, isTriple, options, con
             (context.parentHelper === "if" || context.parentHelper === undefined)
         ) {
             const normalizedSpelling = invalidBranch[1].replace(/\s+/gu, " ");
+            const condition = /^[ \t]*\(([^]*)\)\s*$/u.exec(
+                body.slice(invalidBranch[0].length),
+            )?.[1];
             const fixable =
+                !context.seenElse &&
+                condition !== undefined &&
+                Boolean(parseJavaScriptExpression(condition, options.async)) &&
                 context.parentHelper === "if" &&
-                /^(?:else[ \t]+if|elseif|elf)$/u.test(invalidBranch[1]) &&
-                /^[ \t]*\(/u.test(body.slice(invalidBranch[0].length));
+                /^(?:else[ \t]+if|elseif|elf)$/u.test(invalidBranch[1]);
             diagnostics.push(
                 diagnostic(
                     source,
@@ -1120,7 +1140,7 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
             }
             const helperBody = options.async ? trimmedBody.replace(/^async +/u, "") : trimmedBody;
             const helperMatch = /^([A-Za-z_$][\w$.-]*)/u.exec(helperBody);
-            const selfClosing = /\/\s*$/u.test(body);
+            const selfClosing = tag.closingSlash || /\/\s*$/u.test(body);
             if (helperMatch && !selfClosing) {
                 helperStack.push({ name: helperMatch[1], seenElse: false });
             }
@@ -1246,7 +1266,7 @@ function getCompileError(source, asyncMode) {
  * @param {boolean} compilation.enabled - Whether engine compilation is enabled
  * @param {boolean} compilation.asyncMode - Whether Squirrelly should compile an async template
  * @param {number} [compilation.unclosedIndex] - Start of an unclosed tag found by the shared scan
- * @returns {object[]} Zero or one compile diagnostic
+ * @returns {{reject: boolean, diagnostics: object[]}} Whether to retain the input and any compile findings
  */
 export function analyzeTemplateCompilation({
     originalSource,
@@ -1256,7 +1276,7 @@ export function analyzeTemplateCompilation({
     unclosedIndex,
 }) {
     if (!enabled) {
-        return [];
+        return { reject: false, diagnostics: [] };
     }
 
     const originalError = getCompileError(originalSource, asyncMode);
@@ -1265,13 +1285,13 @@ export function analyzeTemplateCompilation({
             ? originalError
             : getCompileError(finalizedSource, asyncMode);
     if (!finalizedError) {
-        return [];
+        return { reject: false, diagnostics: [] };
     }
 
     const finalizedMessage =
         finalizedError instanceof Error ? finalizedError.message : String(finalizedError);
-    if (unclosedIndex !== undefined && /unclosed/iu.test(finalizedMessage)) {
-        return [];
+    if (originalError && unclosedIndex !== undefined && /unclosed/iu.test(finalizedMessage)) {
+        return { reject: false, diagnostics: [] };
     }
 
     const originalMessage =
@@ -1281,12 +1301,17 @@ export function analyzeTemplateCompilation({
     const match = sameFailure ? / at line (\d+) col (\d+):/u.exec(originalMessage) : undefined;
     const index = match ? indexFromLocation(originalSource, Number(match[1]), Number(match[2])) : 0;
 
-    return [
-        diagnostic(
-            originalSource,
-            index,
-            "valid-squirrelly-syntax",
-            `Squirrelly compile failed: ${compileErrorMessage(finalizedError)}`,
-        ),
-    ];
+    return {
+        reject: !originalError,
+        diagnostics: [
+            diagnostic(
+                originalSource,
+                index,
+                "valid-squirrelly-syntax",
+                !originalError
+                    ? "Automatic changes withheld because the proposed template fails Squirrelly compilation."
+                    : `Squirrelly compile failed: ${compileErrorMessage(finalizedError)}`,
+            ),
+        ],
+    };
 }
