@@ -33,6 +33,7 @@ test("formatting diagnostics identify the first changed original-source position
         message:
             "Template formatting does not match @ynode/sqrlint. Run with --fix to apply safe formatting.",
         index: 8,
+        range: { start: 8, end: 8 },
         line: 2,
         column: 3,
         fixable: true,
@@ -129,6 +130,7 @@ test("--report sarif emits semantic and formatting findings to stdout", () => {
             startLine: 2,
             startColumn: 3,
             charOffset: 10,
+            charLength: 0,
         });
     });
 });
@@ -193,6 +195,7 @@ test("JSON and SARIF use UTF-16 coordinates across CR, LF and CRLF", () => {
             startLine: 4,
             startColumn: 5,
             charOffset: index,
+            charLength: result.ruleId === "formatting" ? 0 : 6,
         });
     }
 });
@@ -212,6 +215,7 @@ test("compiler coordinates stay anchored to original closing tags in JSON and SA
         startLine: 2,
         startColumn: 20,
         charOffset: index,
+        charLength: 0,
     });
     const fixed = runCli(["--stdin", "--fix", "--report", "json"], { input });
     assert.strictEqual(JSON.parse(fixed.stderr).results[0].diagnostics[0].column, 21);

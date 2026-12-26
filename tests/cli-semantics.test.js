@@ -59,6 +59,7 @@ test("JSON reports include structured diagnostics", () => {
             message:
                 "Assignments and updates in output tags render their resulting value. Use an execution tag (`{{! ... }}`) for side effects.",
             index: 3,
+            range: { start: 3, end: 15 },
             line: 1,
             column: 4,
             fixable: false,

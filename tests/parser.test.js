@@ -64,3 +64,23 @@ test("parsing keeps raw, execution and output tags distinct and stops at unresol
         });
     }
 });
+
+test("diagnostic ranges isolate original tokens before repairs and nested mutations", () => {
+    for (const [source, id, text] of [
+        ["😀{{x}}\r\n{{ it.a ? (it.b = 3) : 0 }}", "no-output-assignment", "it.b = 3"],
+        ["{{ it.a || it.b | e }}", "no-unparenthesized-logical-or", "||"],
+        ["{{ it.a ||= it.b }}", "no-unparenthesized-logical-or", "||="],
+        ["{{@if(true)}}{{#else if(false)}}{{/if}}", "valid-elif", "else if"],
+        ["{{ it.x | missing(1) }}", "known-filter", "missing"],
+        ["{{* (JSON.stringify(it.x)) }}", "no-unsafe-raw-json", "JSON.stringify"],
+        ["{{ it.x | 1 }}", "valid-filter", "| 1 "],
+        ["{{@ if(true) }}{{# wrong }}{{/ if }}", "valid-native-branch", "wrong"],
+        ["{{ (it.a++) + (it.b++) }}", "no-output-assignment", "it.a++"],
+    ]) {
+        const finding = lintContent(source, { knownFilters: [] }).diagnostics.find(
+            (d) => d.ruleId === id,
+        );
+        assert.equal(finding.index, finding.range.start);
+        assert.equal(source.slice(finding.range.start, finding.range.end), text, source);
+    }
+});

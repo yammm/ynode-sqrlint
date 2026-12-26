@@ -180,7 +180,7 @@ function hasValidFilterArguments(remainder) {
  * Split an output body into its JavaScript expression and top-level filters.
  *
  * @param {string} body - Tag body after any prefix
- * @returns {{expression: string, expressionEnd: number, filters: Array<{name: string, index: number, async: boolean}>, invalidFilters: Array<{index: number, text: string}>}}
+ * @returns {{expression: string, expressionEnd: number, filters: Array<{name: string, index: number, async: boolean}>, invalidFilters: Array<{index: number, length:number, text: string}>}}
  */
 export function splitExpressionAndFilters(body) {
     const operators = findFilterDepthOperators(body, ["||=", "|=", "||", "|"]);
@@ -222,6 +222,7 @@ export function splitExpressionAndFilters(body) {
         } else {
             invalidFilters.push({
                 index: pipe.index,
+                length: segmentEnd - pipe.index,
                 text: segment.trim(),
             });
         }

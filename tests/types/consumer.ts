@@ -33,3 +33,4 @@ lintContent("{{ it. }}", { compile: undefined, knownFilters: undefined });
 const parsed = parseTemplate("{{ it.name }}");
 parsed.tags[0]?.range.end satisfies number | undefined;
 parsed.tags[0]?.filters[0]?.name satisfies string | undefined;
+result.diagnostics[0]?.range.start satisfies number | undefined;

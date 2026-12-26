@@ -87,6 +87,7 @@ export function createFormattingDiagnostic(original, formatted) {
         severity: "error",
         message: FORMATTING_MESSAGE,
         index,
+        range: { start: index, end: index },
         fixable: true,
     };
     assignLocations(original, [finding]);
@@ -211,6 +212,9 @@ export function createSarifReport({
                         startLine: diagnostic.line,
                         startColumn: diagnostic.column,
                         charOffset: diagnostic.index,
+                        ...(diagnostic.range
+                            ? { charLength: diagnostic.range.end - diagnostic.range.start }
+                            : {}),
                     },
                 },
             },

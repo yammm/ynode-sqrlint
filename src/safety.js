@@ -37,20 +37,31 @@ export function assignLocations(source, findings) {
 }
 
 /**
+ * @param {number} start - Original UTF-16 offset
+ * @param {number} length - Token length
+ * @returns {{start:number,end:number}} Half-open range
+ */
+function span(start, length) {
+    return { start, end: start + length };
+}
+
+/**
  * Build a diagnostic before sorting and assigning locations.
  *
- * @param {number} index - Zero-based source index
+ * @param {number|object} position - Single character offset or explicit range
  * @param {string} ruleId - Stable rule identifier
  * @param {string} message - Human-readable explanation
  * @param {boolean} [fixable=false] - Whether the returned content contains an automatic fix
- * @returns {{ruleId: string, severity: "error", message: string, index: number, fixable: boolean}}
+ * @returns {{ruleId: string, severity: "error", message: string, index: number, range: object, fixable: boolean}}
  */
-function diagnostic(index, ruleId, message, fixable = false) {
+function diagnostic(position, ruleId, message, fixable = false) {
+    const range = typeof position === "number" ? span(position, 1) : position;
     return {
         ruleId,
         severity: "error",
         message,
-        index,
+        index: range.start,
+        range,
         fixable,
     };
 }
@@ -285,7 +296,10 @@ export function fixTagSafety({ tag, options, context = {} }) {
                 /^(?:else[ \t]+if|elseif|elf)$/u.test(invalidBranch[1]);
             diagnostics.push(
                 diagnostic(
-                    innerStart + description.bodyStart + asyncPrefix.length,
+                    span(
+                        innerStart + description.bodyStart + asyncPrefix.length,
+                        invalidBranch[1].length,
+                    ),
                     "valid-elif",
                     `Squirrelly only recognizes \`elif(...)\`; \`${normalizedSpelling}\` silently skips the branch.`,
                     fixable,
@@ -317,7 +331,7 @@ export function fixTagSafety({ tag, options, context = {} }) {
                 .includes("}}");
             diagnostics.push(
                 diagnostic(
-                    innerStart + description.bodyStart + regexStart,
+                    span(innerStart + description.bodyStart + regexStart, regexEnd - regexStart),
                     "no-ambiguous-leading-prefix",
                     regexContainsCloseDelimiter
                         ? "A regex literal containing `}}` closes the Squirrelly tag before JavaScript can parse it. Escape the braces or use a `RegExp` constructor."
@@ -349,7 +363,10 @@ export function fixTagSafety({ tag, options, context = {} }) {
             const usesNullishFix = nullishExpression !== undefined;
             diagnostics.push(
                 diagnostic(
-                    innerStart + description.bodyStart + logicalOr.index,
+                    span(
+                        innerStart + description.bodyStart + logicalOr.index,
+                        logicalOr.operator.length,
+                    ),
                     "no-unparenthesized-logical-or",
                     usesNullishFix
                         ? "A top-level `||` is parsed as a Squirrelly filter separator. The configured fix rewrites it to `??`, so only nullish values use the fallback."
@@ -386,7 +403,10 @@ export function fixTagSafety({ tag, options, context = {} }) {
                 const expressionOffset = updatedBody.indexOf(expressionText);
                 diagnostics.push(
                     diagnostic(
-                        innerStart + description.bodyStart + expressionOffset,
+                        span(
+                            innerStart + description.bodyStart + expressionOffset,
+                            expressionText.length,
+                        ),
                         "no-implicit-null-output",
                         "Optional-chain output can render `undefined`; add an explicit fallback.",
                         true,
@@ -417,15 +437,15 @@ export function fixTagSafety({ tag, options, context = {} }) {
  *
  * @param {string} expression - Output expression without filters
  * @param {boolean} asyncMode - Whether top-level await is permitted
- * @returns {boolean} Whether the expression can render a mutation
+ * @returns {object|undefined} First evaluated mutation in source order
  */
-function isOutputMutation(expression, asyncMode) {
+function findOutputMutation(expression, asyncMode) {
     if (!/=|\+\+|--/u.test(expression)) {
-        return false;
+        return undefined;
     }
     const parsed = parseJavaScriptExpression(expression, asyncMode);
     if (!parsed) {
-        return false;
+        return undefined;
     }
     const pending = [parsed.ast];
     while (pending.length) {
@@ -433,7 +453,7 @@ function isOutputMutation(expression, asyncMode) {
         switch (node.type) {
             case "AssignmentExpression":
             case "UpdateExpression":
-                return true;
+                return node;
             case "ParenthesizedExpression":
             case "ChainExpression":
                 pending.push(node.expression);
@@ -444,37 +464,37 @@ function isOutputMutation(expression, asyncMode) {
                 break;
             case "BinaryExpression":
             case "LogicalExpression":
-                pending.push(node.left, node.right);
+                pending.push(node.right, node.left);
                 break;
             case "ConditionalExpression":
-                pending.push(node.test, node.consequent, node.alternate);
+                pending.push(node.alternate, node.consequent, node.test);
                 break;
             case "ArrayExpression":
-                for (const element of node.elements) {
+                for (const element of node.elements.toReversed()) {
                     if (element) {
                         pending.push(element);
                     }
                 }
                 break;
             case "ObjectExpression":
-                for (const property of node.properties) {
+                for (const property of node.properties.toReversed()) {
                     pending.push(property);
                 }
                 break;
             case "Property":
+                pending.push(node.value);
                 if (node.computed) {
                     pending.push(node.key);
                 }
-                pending.push(node.value);
                 break;
             case "SpreadElement":
                 pending.push(node.argument);
                 break;
             case "MemberExpression":
-                pending.push(node.object);
                 if (node.computed) {
                     pending.push(node.property);
                 }
+                pending.push(node.object);
                 break;
             case "CallExpression":
             case "NewExpression":
@@ -483,13 +503,13 @@ function isOutputMutation(expression, asyncMode) {
                 break;
             case "SequenceExpression":
             case "TemplateLiteral":
-                for (const part of node.expressions) {
+                for (const part of node.expressions.toReversed()) {
                     pending.push(part);
                 }
                 break;
         }
     }
-    return false;
+    return undefined;
 }
 
 /**
@@ -616,7 +636,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
     if (unclosedIndex !== undefined) {
         diagnostics.push(
             diagnostic(
-                unclosedIndex,
+                span(unclosedIndex, 2),
                 "valid-squirrelly-syntax",
                 "Unclosed Squirrelly tag; the rest of the file cannot be analyzed reliably.",
             ),
@@ -630,7 +650,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
     if (ambiguousIndex !== undefined && !options.compile) {
         diagnostics.push(
             diagnostic(
-                ambiguousIndex,
+                span(ambiguousIndex, 2),
                 "valid-squirrelly-syntax",
                 "Tag is ambiguous between a block close and a leading regex expression; it was left unchanged. Parenthesize the expression to disambiguate.",
             ),
@@ -649,7 +669,10 @@ export function analyzeTemplateSafety({ options, scanResult }) {
             if (logicalOr && !isCommentText) {
                 diagnostics.push(
                     diagnostic(
-                        tag.innerStart + tag.bodyStart + logicalOr.index,
+                        span(
+                            tag.innerStart + tag.bodyStart + logicalOr.index,
+                            logicalOr.operator.length,
+                        ),
                         "no-unparenthesized-logical-or",
                         "A top-level `||` is parsed as a Squirrelly filter separator. Parenthesize the containing JavaScript expression.",
                     ),
@@ -657,11 +680,14 @@ export function analyzeTemplateSafety({ options, scanResult }) {
             }
         }
 
-        if (tag.isOutput && isOutputMutation(split.expression, options.async)) {
-            const expressionOffset = body.search(/\S/u);
+        const mutation = tag.isOutput && findOutputMutation(split.expression, options.async);
+        if (mutation) {
             diagnostics.push(
                 diagnostic(
-                    tag.innerStart + tag.bodyStart + Math.max(0, expressionOffset),
+                    span(
+                        tag.innerStart + tag.bodyStart + mutation.start,
+                        mutation.end - mutation.start,
+                    ),
                     "no-output-assignment",
                     "Assignments and updates in output tags render their resulting value. Use an execution tag (`{{! ... }}`) for side effects.",
                 ),
@@ -674,7 +700,10 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                 normalizedText.length > 60 ? `${normalizedText.slice(0, 57)}...` : normalizedText;
             diagnostics.push(
                 diagnostic(
-                    tag.innerStart + tag.bodyStart + invalidFilter.index,
+                    span(
+                        tag.innerStart + tag.bodyStart + invalidFilter.index,
+                        invalidFilter.length,
+                    ),
                     "valid-filter",
                     `A filter separator must be followed by a valid filter call; found \`${preview || "empty filter"}\`.`,
                 ),
@@ -685,7 +714,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
             if (filter.async && !options.async) {
                 diagnostics.push(
                     diagnostic(
-                        tag.innerStart + tag.bodyStart + filter.index,
+                        span(tag.innerStart + tag.bodyStart + filter.index, filter.name.length),
                         "valid-async-syntax",
                         `Async filter \`${filter.name}\` requires the \`async\` lint option.`,
                     ),
@@ -710,7 +739,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
             const filter = split.filters[safeFilterIndex];
             diagnostics.push(
                 diagnostic(
-                    tag.innerStart + tag.bodyStart + filter.index,
+                    span(tag.innerStart + tag.bodyStart + filter.index, filter.name.length),
                     "no-safe-filter",
                     "The `safe` filter is forbidden by this project configuration.",
                 ),
@@ -724,7 +753,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                     const suggestion = suggestFilter(filter.name, options.knownFilters);
                     diagnostics.push(
                         diagnostic(
-                            tag.innerStart + tag.bodyStart + filter.index,
+                            span(tag.innerStart + tag.bodyStart + filter.index, filter.name.length),
                             "known-filter",
                             `Unknown Squirrelly filter \`${filter.name}\`.${suggestion ? ` Did you mean \`${suggestion}\`?` : ""}`,
                         ),
@@ -740,14 +769,17 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                     name !== "safe" && unsafeFilters.has(name) && (!async || options.async),
             );
             const maskedExpression = maskStringsAndComments(split.expression, true);
-            const rawJson = /\bJSON\s*\.\s*stringify\s*\(/u.test(maskedExpression);
+            const rawJson = /\bJSON\s*\.\s*stringify\s*\(/u.exec(maskedExpression);
             if (rawJson || unsafeFilter) {
                 const unsafeName = rawJson
                     ? "JSON.stringify(...)"
                     : `the \`${unsafeFilter.name}\` filter`;
                 diagnostics.push(
                     diagnostic(
-                        tag.innerStart + tag.bodyStart + (unsafeFilter?.index ?? 0),
+                        span(
+                            tag.innerStart + tag.bodyStart + (rawJson?.index ?? unsafeFilter.index),
+                            rawJson ? rawJson[0].length - 1 : unsafeFilter.name.length,
+                        ),
                         "no-unsafe-raw-json",
                         `Rendering ${unsafeName} as raw output can permit a \`</script>\` breakout. Use a project-approved script-safe serializer.`,
                     ),
@@ -761,7 +793,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
             if (hasAsyncModifier && !options.async) {
                 diagnostics.push(
                     diagnostic(
-                        tag.innerStart + tag.bodyStart,
+                        span(tag.innerStart + tag.bodyStart, 5),
                         "valid-async-syntax",
                         "Async helpers require the `async` lint option.",
                     ),
@@ -773,7 +805,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
             if (hasAsyncModifier && !options.async) {
                 diagnostics.push(
                     diagnostic(
-                        tag.innerStart + tag.bodyStart,
+                        span(tag.innerStart + tag.bodyStart, 5),
                         "valid-async-syntax",
                         "Async blocks require the `async` lint option.",
                     ),
@@ -785,7 +817,10 @@ export function analyzeTemplateSafety({ options, scanResult }) {
             if (branchMatch) {
                 const branchName = branchMatch[1].trim();
                 const currentHelper = tag.parentHelper;
-                const ruleIndex = tag.innerStart + tag.bodyStart;
+                const branchRange = span(
+                    tag.innerStart + tag.bodyStart + trimmedBody.length - branchBody.length,
+                    branchName.length,
+                );
                 const invalidElifSpelling = /^(?:else\s+if|elseif|elf)$/u.test(branchName);
 
                 if (!currentHelper) {
@@ -793,7 +828,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                         branchName === "else" || branchName === "elif"
                             ? `\`${branchName}\` must belong to an open \`if\` helper.`
                             : `Block \`${branchName}\` must belong to an open helper.`;
-                    diagnostics.push(diagnostic(ruleIndex, "valid-native-branch", message));
+                    diagnostics.push(diagnostic(branchRange, "valid-native-branch", message));
                 } else if (currentHelper !== "if") {
                     continue;
                 } else if (invalidElifSpelling) {
@@ -802,7 +837,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                 } else if (branchName !== "else" && branchName !== "elif") {
                     diagnostics.push(
                         diagnostic(
-                            ruleIndex,
+                            branchRange,
                             "valid-native-branch",
                             `Unknown \`${branchName}\` block inside \`if\`; expected \`elif(...)\` or \`else\`.`,
                         ),
@@ -810,7 +845,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                 } else if (branchName === "elif" && tag.seenElse) {
                     diagnostics.push(
                         diagnostic(
-                            ruleIndex,
+                            branchRange,
                             "valid-native-branch",
                             "`elif` cannot appear after `else`.",
                         ),
@@ -818,7 +853,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                 } else if (branchName === "else" && tag.seenElse) {
                     diagnostics.push(
                         diagnostic(
-                            ruleIndex,
+                            branchRange,
                             "valid-native-branch",
                             "An `if` helper can contain only one `else` branch.",
                         ),
@@ -828,7 +863,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                 if (branchName === "elif" && !branchMatch[2]?.trim()) {
                     diagnostics.push(
                         diagnostic(
-                            ruleIndex,
+                            branchRange,
                             "valid-native-branch",
                             "`elif` requires a condition.",
                         ),
@@ -837,7 +872,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                 if (branchName === "else" && branchMatch[2] !== undefined) {
                     diagnostics.push(
                         diagnostic(
-                            ruleIndex,
+                            branchRange,
                             "valid-native-branch",
                             "`else` does not accept a condition.",
                         ),
@@ -960,7 +995,7 @@ export function analyzeTemplateCompilation({
         reject: !originalError,
         diagnostics: [
             diagnostic(
-                index,
+                span(index, 0),
                 "valid-squirrelly-syntax",
                 !originalError
                     ? "Automatic changes withheld because the proposed template fails Squirrelly compilation."

@@ -24,6 +24,8 @@ export interface LintDiagnostic {
     message: string;
     /** Zero-based UTF-16 index in the original input */
     index: number;
+    /** Original span, or a zero-width position for a compiler location. */
+    range: SourceRange;
     /** One-based line in the original input */
     line: number;
     /** One-based column in the original input */
