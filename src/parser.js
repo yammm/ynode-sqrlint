@@ -119,6 +119,7 @@ export function scanTemplateTags(source, asyncMode = false) {
             split,
             kind,
             name,
+            nameStart: innerStart + bodyStart + (body.length - named.length),
             selfClosing,
             parentIndex: parent?.index,
             parentHelper: parent?.name,

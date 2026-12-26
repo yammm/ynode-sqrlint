@@ -69,6 +69,7 @@ test("all semantic rules respect severity and suppression", () => {
         "no-unparenthesized-logical-or": "{{ it.x || it.y }}",
         "no-safe-filter": "{{ it.x | safe }}",
         "no-unsafe-raw-json": "{{* JSON.stringify(it.x) }}",
+        "known-helper": "{{@ missing() /}}",
         "known-filter": "{{ it.x | missing }}",
         "valid-async-syntax": "{{ it.x | async date }}",
         "valid-elif": "{{# elseif(true) }}",
@@ -105,4 +106,20 @@ test("invalid rule and preset settings fail consistently", () => {
         assert.throws(() => lintContent("", options), TypeError);
         assert.throws(() => resolveRules(options), TypeError);
     }
+});
+
+test("known helpers include native blocks, file helpers and custom async calls", () => {
+    const source =
+        '{{@if(it.x)}}{{@currency() /}}{{#else}}{{@includeFile("x") /}}{{/if}}\r\n😀{{@ async currncy() /}}';
+    const findings = (options) =>
+        lintContent(source, { compile: false, async: true, ...options }).diagnostics.filter(
+            (d) => d.ruleId === "known-helper",
+        );
+    assert.deepEqual(findings({}), []);
+    const [finding, ...extra] = findings({ knownHelpers: ["currency"] });
+    assert.deepEqual(extra, []);
+    assert.match(finding.message, /currency/u);
+    assert.equal(source.slice(finding.range.start, finding.range.end), "currncy");
+    assert.equal(finding.line, 2);
+    assert.equal(finding.fixable, false);
 });

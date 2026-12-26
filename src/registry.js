@@ -4,6 +4,10 @@ export const ruleRegistry = Object.freeze({
         description: "Template formatting differs from the canonical output.",
         defaultSeverity: "error",
     }),
+    "known-helper": Object.freeze({
+        description: "Require helper calls to use built-in or registered names.",
+        defaultSeverity: "off",
+    }),
     "known-filter": Object.freeze({
         description: "Require filters to appear in the configured project registry.",
         defaultSeverity: "off",
@@ -146,6 +150,7 @@ export function resolveRules(options = {}) {
         ["no-execute-tag", options.forbidExecute],
         ["no-safe-filter", options.forbidSafe],
         ["no-implicit-null-output", options.noImplicitNullOutput],
+        ["known-helper", options.knownHelpers !== undefined],
         ["known-filter", options.knownFilters !== undefined],
     ]) {
         if (enabled) {
@@ -173,6 +178,7 @@ export function configureRules(options) {
         forbidExecute: severity["no-execute-tag"] !== "off",
         forbidSafe: severity["no-safe-filter"] !== "off",
         noImplicitNullOutput: severity["no-implicit-null-output"] !== "off",
+        knownHelpers: severity["known-helper"] === "off" ? undefined : (options.knownHelpers ?? []),
         knownFilters: severity["known-filter"] === "off" ? undefined : (options.knownFilters ?? []),
     };
 }

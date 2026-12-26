@@ -306,6 +306,7 @@ npx sqrlint "src/**/*.sqrl" --config config/sqrlint.json
 }
 ```
 
+- `knownHelpers` lists custom helper names. An empty list enables built-ins only. The `known-helper` rule checks opening and self-closing calls, including async helpers. Branches and closing tags are excluded. Overrides replace the list.
 - `knownFilters` enables a complete registry check. Squirrelly's built-in `e` filter and non-async `safe` raw-output marker are always accepted; an `async safe` callable must be explicitly registered.
 - `logicalOrFix` accepts `"parenthesize"` (the semantics-preserving default) or `"nullish"` to replace exposed `||` fallbacks with `??`. Set Prettier's `sqrlLogicalOrFix` to the same strategy when using the plugin.
 - `unsafeRawFilters` identifies serializers that must not be emitted through `{{* ... }}` or a chain containing `safe`.

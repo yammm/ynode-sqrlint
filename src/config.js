@@ -32,6 +32,7 @@ const SUPPORTED_KEYS = new Set([
     "compile",
     "async",
     "logicalOrFix",
+    "knownHelpers",
     "knownFilters",
     "unsafeRawFilters",
     "noImplicitNullOutput",
@@ -107,14 +108,14 @@ function isPlainObject(value) {
 }
 
 /**
- * Validates and copies a configured list of filter names.
+ * Validates and copies a configured list of filter or helper names.
  *
  * @param {Record<string, unknown>} config - Parsed configuration object.
  * @param {string} key - Configuration property name.
  * @param {string} configFilePath - Absolute configuration file path.
- * @returns {string[] | undefined} A detached filter-name list when configured.
+ * @returns {string[] | undefined} A detached name list when configured.
  */
-function readFilterList(config, key, configFilePath) {
+function readNameList(config, key, configFilePath) {
     if (!Object.hasOwn(config, key)) {
         return undefined;
     }
@@ -124,6 +125,7 @@ function readFilterList(config, key, configFilePath) {
         throw configError(configFilePath, `"${key}" must be an array of non-empty strings.`);
     }
 
+    const kind = key === "knownHelpers" ? "helper" : "filter";
     const names = [];
     const seen = new Set();
     for (const [index, name] of value.entries()) {
@@ -139,11 +141,14 @@ function readFilterList(config, key, configFilePath) {
         if (!/^[A-Za-z_$][\w$.-]*$/u.test(name)) {
             throw configError(
                 configFilePath,
-                `"${key}[${index}]" must be a valid Squirrelly filter name.`,
+                `"${key}[${index}]" must be a valid Squirrelly ${kind} name.`,
             );
         }
         if (seen.has(name)) {
-            throw configError(configFilePath, `"${key}" contains duplicate filter name "${name}".`);
+            throw configError(
+                configFilePath,
+                `"${key}" contains duplicate ${kind} name "${name}".`,
+            );
         }
         seen.add(name);
         names.push(name);
@@ -191,8 +196,9 @@ function validateLintOptions(parsed, configFilePath, { context = "configuration"
         );
     }
 
-    const knownFilters = readFilterList(parsed, FILTER_LIST_KEYS[0], configFilePath);
-    const unsafeRawFilters = readFilterList(parsed, FILTER_LIST_KEYS[1], configFilePath);
+    const knownHelpers = readNameList(parsed, "knownHelpers", configFilePath);
+    const knownFilters = readNameList(parsed, FILTER_LIST_KEYS[0], configFilePath);
+    const unsafeRawFilters = readNameList(parsed, FILTER_LIST_KEYS[1], configFilePath);
     const options = {
         ...(parsed.rules ? { rules: structuredClone(parsed.rules) } : {}),
         ...(parsed.extends ? { extends: [...parsed.extends] } : {}),
@@ -206,6 +212,9 @@ function validateLintOptions(parsed, configFilePath, { context = "configuration"
         forbidSafe: parsed.forbidSafe ?? DEFAULT_LINT_OPTIONS.forbidSafe,
     };
 
+    if (knownHelpers !== undefined) {
+        options.knownHelpers = knownHelpers;
+    }
     if (knownFilters !== undefined) {
         options.knownFilters = knownFilters;
     }
@@ -397,6 +406,9 @@ export function createLintOptionsResolver(config, { cwd = process.cwd() } = {}) 
             ...(config.options.rules ? { rules: structuredClone(config.options.rules) } : {}),
             ...(config.options.extends ? { extends: [...config.options.extends] } : {}),
             unsafeRawFilters: [...(config.options.unsafeRawFilters ?? [])],
+            ...(config.options.knownHelpers === undefined
+                ? {}
+                : { knownHelpers: [...config.options.knownHelpers] }),
             ...(config.options.knownFilters === undefined
                 ? {}
                 : { knownFilters: [...config.options.knownFilters] }),
@@ -419,6 +431,9 @@ export function createLintOptionsResolver(config, { cwd = process.cwd() } = {}) 
             }
             if (override.options.unsafeRawFilters !== undefined) {
                 options.unsafeRawFilters = [...override.options.unsafeRawFilters];
+            }
+            if (override.options.knownHelpers !== undefined) {
+                options.knownHelpers = [...override.options.knownHelpers];
             }
             if (override.options.knownFilters !== undefined) {
                 options.knownFilters = [...override.options.knownFilters];

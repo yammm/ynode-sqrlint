@@ -39,6 +39,7 @@ export interface LintDiagnostic {
 /** Stable identifiers for built-in checks and formatting. */
 export type RuleId =
     | "formatting"
+    | "known-helper"
     | "known-filter"
     | "no-ambiguous-leading-prefix"
     | "no-execute-tag"
@@ -81,6 +82,8 @@ export interface LintOptions {
     logicalOrFix?: "parenthesize" | "nullish" | undefined;
     /** Complete project filter registry; enables unknown-filter diagnostics. */
     knownFilters?: readonly string[] | undefined;
+    /** Custom helper names in addition to the Squirrelly built-ins. */
+    knownHelpers?: readonly string[] | undefined;
     /** Serializer filters that must not be emitted through raw output. */
     unsafeRawFilters?: readonly string[] | undefined;
     /** Add an empty-string fallback to bare optional-chain output. */

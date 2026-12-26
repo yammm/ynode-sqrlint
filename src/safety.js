@@ -4,6 +4,18 @@ import { compile as compileTemplate } from "squirrelly";
 import { describeTag, maskStringsAndComments, splitExpressionAndFilters } from "./parser.js";
 import { findFilterDepthOperators, skipRegexLiteral } from "./tag-scanner.js";
 
+const BUILT_IN_HELPERS = [
+    "each",
+    "foreach",
+    "include",
+    "extends",
+    "useScope",
+    "if",
+    "try",
+    "block",
+    "includeFile",
+    "extendsFile",
+];
 const BUILT_IN_FILTERS = new Set(["e"]);
 
 /**
@@ -519,7 +531,7 @@ function findOutputMutation(expression, asyncMode) {
 }
 
 /**
- * Compute a small Levenshtein distance for filter-name suggestions.
+ * Compute a small Levenshtein distance for name suggestions.
  *
  * @param {string} left - Misspelled value
  * @param {string} right - Candidate value
@@ -546,11 +558,11 @@ function editDistance(left, right) {
 /**
  * Suggest a configured filter only when the candidate is reasonably close.
  *
- * @param {string} unknown - Unknown filter name
+ * @param {string} unknown - Unknown name
  * @param {string[]} candidates - Known filter names
  * @returns {string | undefined} Suggested name
  */
-function suggestFilter(unknown, candidates) {
+function suggestName(unknown, candidates) {
     const normalizedUnknown = unknown.toLowerCase();
     const prefixCandidates = candidates.filter((candidate) => {
         const normalizedCandidate = candidate.toLowerCase();
@@ -634,6 +646,9 @@ function indexFromLocation(source, line, column) {
 export function analyzeTemplateSafety({ options, scanResult }) {
     const diagnostics = [];
     const { tags, unclosedIndex, ambiguousIndex } = scanResult;
+    const knownHelpers = options.knownHelpers
+        ? new Set([...BUILT_IN_HELPERS, ...options.knownHelpers])
+        : undefined;
     const knownFilters = options.knownFilters
         ? new Set([...BUILT_IN_FILTERS, ...options.knownFilters])
         : undefined;
@@ -759,7 +774,7 @@ export function analyzeTemplateSafety({ options, scanResult }) {
             for (const filter of split.filters) {
                 const isRawSafeMarker = filter.name === "safe" && !filter.async;
                 if (!isRawSafeMarker && !knownFilters.has(filter.name)) {
-                    const suggestion = suggestFilter(filter.name, options.knownFilters);
+                    const suggestion = suggestName(filter.name, options.knownFilters);
                     diagnostics.push(
                         diagnostic(
                             span(tag.innerStart + tag.bodyStart + filter.index, filter.name.length),
@@ -805,6 +820,18 @@ export function analyzeTemplateSafety({ options, scanResult }) {
                         span(tag.innerStart + tag.bodyStart, 5),
                         "valid-async-syntax",
                         "Async helpers require the `async` lint option.",
+                    ),
+                );
+            } else if (knownHelpers && tag.name && !knownHelpers.has(tag.name)) {
+                const suggestion = suggestName(tag.name, [...knownHelpers]);
+                diagnostics.push(
+                    diagnostic(
+                        span(tag.nameStart, tag.name.length),
+                        "known-helper",
+                        "Unknown Squirrelly helper " +
+                            JSON.stringify(tag.name) +
+                            "." +
+                            (suggestion ? " Did you mean " + JSON.stringify(suggestion) + "?" : ""),
                     ),
                 );
             }
