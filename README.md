@@ -14,7 +14,7 @@ A dedicated linter and formatter for Squirrelly (`.sqrl`) templates, built speci
 - **Actionable Diagnostics:** Emits stable rule IDs with one-based line and column locations in text, JSON, and SARIF 2.1.0 reports.
 - **Read-Only Checks:** Fails CI pipelines with exit code `1` for formatting or semantic violations.
 - **Quality of Life:** Automatically ignores `node_modules` by default and presents beautiful, colorized error logs and success reports.
-- **Conservative Auto-Repair:** `--fix` applies formatting and semantics-preserving repairs while leaving judgment calls as diagnostics.
+- **Automatic repairs:** `--fix` applies formatting and supported repairs, including corrections to misspelled conditional branches.
 - **Fast-Glob Powered:** Built-in `fast-glob` processing natively supports arbitrary inclusion and exclusion targeting.
 
 ## Node.js support
@@ -56,7 +56,7 @@ If any files need formatting or contain semantic errors, diagnostics are logged 
 npx sqrlint "src/**/*.sqrl" --fix
 ```
 
-Applies formatting plus safe semantic repairs. With compilation enabled, the CLI, API and Prettier preserve the entire original template if a proposed change would make a compilable template fail compilation. The CLI and API report the rejected change as non-fixable. Non-fixable findings, such as an assignment in an output tag, remain diagnostics and still produce exit code `1` after fix mode.
+Applies formatting and automatic repairs. Review the diff first because correcting a misspelled branch can change which content renders. With compilation enabled, the CLI, API and Prettier preserve the entire original template if a proposed change would make a compilable template fail compilation. The CLI and API report the rejected change as non-fixable. Non-fixable findings, such as an assignment in an output tag, remain diagnostics and still produce exit code `1` after fix mode.
 
 ### JSON Reporting
 
@@ -239,7 +239,9 @@ When the project uses nullish fixes, configure Prettier consistently so it does 
 }
 ```
 
-Once configured, `prettier --write "**/*.sqrl"` applies the CLI's tag spacing and default safe repairs. Prettier does not report non-fixable diagnostics or load `.sqrl-lintrc.json`; keep the CLI in CI as the semantic enforcement gate.
+Prettier normalizes tag spacing and applies the selected logical OR strategy. It leaves `elseif`, `else if` and `elf` spellings intact because correcting them can activate a previously skipped branch. Review the CLI diagnostic before using `sqrlint --fix` or applying the result of `lintContent()` to repair those branches.
+
+Prettier does not report lint diagnostics or load CLI configuration files. Keep the CLI in CI for semantic checks.
 
 ## Programmatic API
 
@@ -255,7 +257,7 @@ console.log(result.content);
 console.log(result.diagnostics);
 ```
 
-`lintContent(source, options)` returns `{ changed, content, diagnostics }`. Library callers pass `LintOptions` directly; the exported `DEFAULT_LINT_OPTIONS` documents the defaults. The JSON config file and `--config` flag belong to the CLI, while the Prettier plugin has its own `sqrlLogicalOrFix` option and otherwise uses linter defaults. It does not load `.sqrl-lintrc.json`.
+`lintContent(source, options)` returns `{ changed, content, diagnostics }`. Library callers pass `LintOptions` directly; the exported `DEFAULT_LINT_OPTIONS` documents the defaults. The JSON config file and `--config` flag belong to the CLI, while the Prettier plugin has its own `sqrlLogicalOrFix` option and otherwise uses linter defaults. It reads neither CLI configuration filename.
 
 ## Lint Configuration
 

@@ -466,6 +466,7 @@ function rewriteLogicalOrAsNullish(expression, exposedOperators, asyncMode) {
  * @param {object} tagFix.options - Normalized lint options
  * @param {object} [tagFix.context] - Surrounding template context
  * @param {string} [tagFix.context.parentHelper] - Innermost open helper name
+ * @param {boolean} [tagFix.context.repairBranches] - Allow changes to branch selection
  * @param {boolean} [tagFix.context.seenElse] - Whether the helper already has an else branch
  * @returns {{inner: string, diagnostics: object[]}}
  */
@@ -501,6 +502,7 @@ export function fixTagSafety({ inner, innerStart, isTriple, options, context = {
                 body.slice(invalidBranch[0].length),
             )?.[1];
             const fixable =
+                context.repairBranches &&
                 !context.seenElse &&
                 condition !== undefined &&
                 Boolean(parseJavaScriptExpression(condition, options.async)) &&

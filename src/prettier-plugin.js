@@ -1,4 +1,4 @@
-import { lintContent } from "./linter.js";
+import { processTemplate } from "./engine.js";
 
 /**
  * Defines the languages that this Prettier plugin supports.
@@ -57,9 +57,13 @@ export const parsers = {
         parse: (text, prettierOptions) => {
             // The linter normalises tag spacing but doesn't produce a traditional AST.
             // We return the formatted string wrapped in a pseudo-AST node.
-            const result = lintContent(text, {
-                logicalOrFix: prettierOptions.sqrlLogicalOrFix,
-            });
+            const result = processTemplate(
+                text,
+                {
+                    logicalOrFix: prettierOptions.sqrlLogicalOrFix,
+                },
+                { repairBranches: false },
+            );
             return {
                 type: "root",
                 value: result.content,
