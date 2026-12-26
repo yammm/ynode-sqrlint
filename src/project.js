@@ -2,7 +2,7 @@ import { posix } from "node:path";
 
 import { parseExpressionAt } from "acorn";
 
-import { projectPath, validateTemplates } from "./config.js";
+import { apiOptions, isPlainObject, projectPath } from "./config.js";
 import { processTemplate } from "./engine.js";
 import { scanTemplateTags } from "./parser.js";
 import { resolveRules } from "./registry.js";
@@ -141,10 +141,9 @@ function components(graph) {
 }
 
 export function linkProject(graph, templates = {}, { registeredOnly = false } = {}) {
-    const aliases = validateTemplates(templates);
     for (const [file, refs] of graph) {
         for (const ref of refs) {
-            ref.target = resolveTarget(file, ref, graph, aliases, registeredOnly);
+            ref.target = resolveTarget(file, ref, graph, templates, registeredOnly);
         }
     }
     const labels = components(graph);
@@ -198,6 +197,10 @@ export function linkProject(graph, templates = {}, { registeredOnly = false } = 
  * @returns {object[]} Lint results and static references in path order
  */
 export function analyzeProject(files, options = {}) {
+    options = apiOptions(options, { project: true });
+    if (!isPlainObject(files)) {
+        throw new TypeError("Expected a project file map.");
+    }
     const graph = new Map();
     const results = [];
     for (const path of Object.keys(files)) {

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { lintContent, resolveRules, ruleRegistry, rules } from "@ynode/sqrlint";
+import { analyzeProject, lintContent, resolveRules, ruleRegistry, rules } from "@ynode/sqrlint";
 
 test("registry metadata is immutable and resolved levels are detached", () => {
     assert.ok(Array.isArray(rules));
@@ -128,4 +128,42 @@ test("known helpers include native blocks, file helpers and custom async calls",
     assert.equal(source.slice(finding.range.start, finding.range.end), "currncy");
     assert.equal(finding.line, 2);
     assert.equal(finding.fixable, false);
+});
+
+test("public APIs validate the same options even for an empty project", () => {
+    for (const invalid of [
+        null,
+        [],
+        { typo: true },
+        { knownHelpers: "helper" },
+        { knownFilters: ["date", "date"] },
+        { unsafeRawFilters: [null] },
+        { compile: "false" },
+        { async: 1 },
+        { logicalOrFix: "invalid" },
+        { extends: [] },
+        { rules: { typo: "error" } },
+    ]) {
+        for (const call of [
+            (opts) => lintContent("", opts),
+            resolveRules,
+            (opts) => analyzeProject({}, opts),
+            (opts) => analyzeProject({ "one.sqrl": "" }, opts),
+        ]) {
+            assert.throws(() => call(invalid), TypeError);
+        }
+    }
+    const valid = Object.freeze({
+        compile: undefined,
+        knownHelpers: undefined,
+        knownFilters: undefined,
+    });
+    assert.deepEqual(resolveRules(valid), resolveRules());
+    assert.deepEqual(analyzeProject({}, valid), []);
+    assert.deepEqual(lintContent("", valid), lintContent(""));
+    assert.throws(() => analyzeProject([]), TypeError);
+    for (const templates of [null, [], new Map(), { page: "../page.sqrl" }]) {
+        assert.throws(() => analyzeProject({}, { templates }), TypeError);
+    }
+    assert.deepEqual(analyzeProject(Object.create(null), { templates: Object.create(null) }), []);
 });

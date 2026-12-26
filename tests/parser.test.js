@@ -106,3 +106,10 @@ test("helper names retain Unicode, digits, punctuation and internal whitespace",
         assert.equal(source.slice(d.range.start, d.range.end), name);
     }
 });
+
+test("parser rejects unsupported configuration before scanning", () => {
+    for (const opts of [null, [], { compile: false }, { async: "false" }]) {
+        assert.throws(() => parseTemplate("", opts), TypeError);
+    }
+    assert.deepEqual(parseTemplate("", { async: undefined }), parseTemplate(""));
+});

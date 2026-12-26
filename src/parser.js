@@ -1,3 +1,4 @@
+import { isPlainObject } from "./config.js";
 import {
     AMBIGUOUS_CLOSE_DELIMITER,
     BLOCK_CLOSE_PATTERN,
@@ -369,7 +370,15 @@ export function maskStringsAndComments(source, maskRegex = false) {
  * @param {boolean} [options.async=false] - Recognize async helper modifiers
  * @returns {object} Complete tags and an optional unresolved suffix
  */
-export function parseTemplate(source, { async = false } = {}) {
+export function parseTemplate(source, options = {}) {
+    if (
+        !isPlainObject(options) ||
+        Object.keys(options).some((key) => key !== "async") ||
+        (options.async !== undefined && typeof options.async !== "boolean")
+    ) {
+        throw new TypeError("Parser options accept only an optional boolean async setting.");
+    }
+    const { async = false } = options;
     const { tags, unclosedIndex, ambiguousIndex } = scanTemplateTags(source, async);
     const unresolved = unclosedIndex ?? ambiguousIndex;
     return {

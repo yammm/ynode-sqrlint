@@ -93,6 +93,9 @@ const LOGICAL_OR_FIX_VALUES = new Set(["parenthesize", "nullish"]);
  * @returns {Error} A contextual configuration error.
  */
 function configError(configFilePath, message, cause) {
+    if (configFilePath === undefined) {
+        return new TypeError(message, { cause });
+    }
     return new Error(`Invalid sqrlint configuration at ${configFilePath}: ${message}`, { cause });
 }
 
@@ -102,12 +105,12 @@ function configError(configFilePath, message, cause) {
  * @param {unknown} value - Parsed JSON value.
  * @returns {boolean} Whether the value is a plain object.
  */
-function isPlainObject(value) {
+export function isPlainObject(value) {
     return (
         value !== null &&
         typeof value === "object" &&
         !Array.isArray(value) &&
-        Object.getPrototypeOf(value) === Object.prototype
+        [Object.prototype, null].includes(Object.getPrototypeOf(value))
     );
 }
 
@@ -183,7 +186,7 @@ export function projectPath(file) {
 }
 
 export function validateTemplates(templates) {
-    if (!templates || typeof templates !== "object" || Array.isArray(templates)) {
+    if (!isPlainObject(templates)) {
         throw new TypeError(
             "templates must be a map of registered names to project paths or null.",
         );
@@ -344,6 +347,26 @@ function validateLintOptions(parsed, configFilePath, { context = "configuration"
     }
 
     return options;
+}
+
+// Public JS callers can explicitly pass undefined for optional fields.
+// Keep the CLI's key, type, list and rule validation at the API boundary.
+export function apiOptions(input, { project = false } = {}) {
+    if (!isPlainObject(input)) {
+        throw new TypeError("Options must be a plain object.");
+    }
+    const parsed = Object.fromEntries(
+        Object.entries(input).filter(
+            ([key, value]) => value !== undefined || !LINT_OPTION_KEYS.has(key),
+        ),
+    );
+    let templates;
+    if (project) {
+        templates = validateTemplates(parsed.templates === undefined ? {} : parsed.templates);
+        delete parsed.templates;
+    }
+    const options = validateLintOptions(parsed, undefined, { context: "options" });
+    return project ? { ...options, templates } : options;
 }
 
 /**
