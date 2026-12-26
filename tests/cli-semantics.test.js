@@ -16,7 +16,7 @@ function runCli(args, { input, cwd } = {}) {
 }
 
 function withTempDir(callback) {
-    const directory = mkdtempSync(path.join(tmpdir(), "sqrl-lint-cli-semantics-"));
+    const directory = mkdtempSync(path.join(tmpdir(), "sqrlint-cli-semantics-"));
     try {
         callback(directory);
     } finally {
@@ -59,6 +59,7 @@ test("JSON reports include structured diagnostics", () => {
             message:
                 "Assignments and updates in output tags render their resulting value. Use an execution tag (`{{! ... }}`) for side effects.",
             index: 3,
+            range: { start: 3, end: 15 },
             line: 1,
             column: 4,
             fixable: false,
@@ -356,6 +357,342 @@ test("file JSON results account for both clean and failing matched files", () =>
             [
                 [clean, "unchanged"],
                 [failing, "lint-error"],
+            ],
+        );
+    });
+});
+
+test("warnings use the same levels, ranges and exit policy in files, stdin and SARIF", () => {
+    withTempDir((cwd) => {
+        const input = "{{it.x++}}";
+        writeFileSync(path.join(cwd, "warn.sqrl"), input);
+        writeFileSync(
+            path.join(cwd, ".sqrlintrc.json"),
+            JSON.stringify({
+                rules: { formatting: "warn", "no-output-assignment": "warn" },
+                overrides: [
+                    {
+                        files: "strict.sqrl",
+                        options: { rules: { "no-output-assignment": "error" } },
+                    },
+                ],
+            }),
+        );
+        for (const args of [["warn.sqrl"], ["--stdin", "--stdin-filepath", "warn.sqrl"]]) {
+            const json = runCli([...args, "--report", "json"], { cwd, input });
+            assert.strictEqual(json.status, 0, json.stderr);
+            const payload = JSON.parse(args.includes("--stdin") ? json.stderr : json.stdout);
+            assert.strictEqual(payload.success, true);
+            assert.strictEqual(payload.lintErrors, 0);
+            const [entry] = payload.results;
+            assert.strictEqual(entry.status, "warning");
+            assert.strictEqual(entry.formattingDiagnostic.severity, "warning");
+            assert.strictEqual(entry.diagnostics[0].severity, "warning");
+            assert.deepStrictEqual(entry.diagnostics[0].range, { start: 2, end: 8 });
+        }
+        const sarif = runCli(["warn.sqrl", "--report", "sarif"], { cwd });
+        assert.strictEqual(sarif.status, 0);
+        assert.deepStrictEqual(
+            JSON.parse(sarif.stdout).runs[0].results.map((r) => r.level),
+            ["warning", "warning"],
+        );
+        const strict = runCli(["--stdin", "--stdin-filepath", "strict.sqrl", "--report", "json"], {
+            cwd,
+            input,
+        });
+        assert.strictEqual(strict.status, 1);
+        assert.strictEqual(
+            JSON.parse(strict.stderr).results[0].formattingDiagnostic.severity,
+            "warning",
+        );
+        const text = runCli(["warn.sqrl", "--no-color", "--no-diff"], { cwd });
+        assert.strictEqual(text.status, 0);
+        assert.match(text.stderr, /Warning: .*no-output-assignment/u);
+        const fixed = runCli(["warn.sqrl", "--fix", "--report", "json"], { cwd });
+        assert.strictEqual(fixed.status, 0);
+        assert.strictEqual(JSON.parse(fixed.stdout).results[0].diagnostics[0].severity, "warning");
+        assert.strictEqual(readFileSync(path.join(cwd, "warn.sqrl"), "utf8"), "{{ it.x++ }}");
+    });
+});
+
+test("disabled fixes leave files intact and invalid overrides fail before writing", () => {
+    withTempDir((cwd) => {
+        const config = path.join(cwd, ".sqrl-lintrc.json");
+        const file = path.join(cwd, "sample.sqrl");
+        const input = "{{it.x || it.y}}";
+        writeFileSync(file, input);
+        writeFileSync(
+            config,
+            JSON.stringify({
+                rules: { formatting: "off", "no-unparenthesized-logical-or": "off" },
+            }),
+        );
+        const result = runCli(["sample.sqrl", "--fix", "--quiet"], { cwd });
+        assert.strictEqual(result.status, 0);
+        assert.strictEqual(readFileSync(file, "utf8"), input);
+        writeFileSync(
+            config,
+            JSON.stringify({
+                overrides: [
+                    { files: "unmatched/**", options: { rules: { "invalid-rule": "warn" } } },
+                ],
+            }),
+        );
+        const invalid = runCli(["sample.sqrl", "--fix", "--report", "json"], { cwd });
+        assert.strictEqual(invalid.status, 2);
+        assert.match(JSON.parse(invalid.stdout).results[0].error, /invalid-rule/u);
+        assert.strictEqual(readFileSync(file, "utf8"), input);
+    });
+});
+
+test("project fixes report final offsets and leave unselected dependencies untouched", () => {
+    withTempDir((cwd) => {
+        const views = path.join(cwd, "views");
+        mkdirSync(views);
+        const base = '{{@include("page") /}}';
+        writeFileSync(path.join(views, "base.sqrl"), base);
+        const page = path.join(views, "page.sqrl");
+        writeFileSync(
+            page,
+            '{{@extends("layout")}}{{@money() /}}{{/extends}}{{@include("absent") /}}',
+        );
+        writeFileSync(
+            path.join(cwd, ".sqrlintrc.json"),
+            JSON.stringify({
+                project: {
+                    root: "views",
+                    knownHelpers: ["money"],
+                    templates: { layout: "base.sqrl" },
+                },
+                overrides: [
+                    {
+                        files: ["views/page.sqrl"],
+                        options: { rules: { "resolve-include": "warn" } },
+                    },
+                ],
+            }),
+        );
+        const result = runCli(["views/page.sqrl", "--fix", "--report", "json"], { cwd });
+        assert.equal(result.status, 1, result.stderr);
+        const { results } = JSON.parse(result.stdout);
+        assert.equal(results.length, 1);
+        assert.equal(results[0].status, "fixed-with-errors");
+        assert.deepEqual(
+            results[0].diagnostics.map((d) => [d.ruleId, d.severity]),
+            [
+                ["circular-include", "error"],
+                ["resolve-include", "warning"],
+            ],
+        );
+        const fixed = readFileSync(page, "utf8");
+        assert.equal(results[0].diagnostics[1].index, fixed.indexOf('"absent"'));
+        assert.equal(readFileSync(path.join(views, "base.sqrl"), "utf8"), base);
+        const sarif = runCli(["views/page.sqrl", "--report", "sarif"], { cwd });
+        assert.equal(sarif.status, 1);
+        assert.deepEqual(
+            JSON.parse(sarif.stdout).runs[0].results.map((r) => r.ruleId),
+            ["circular-include", "resolve-include"],
+        );
+    });
+});
+test("virtual stdin replaces disk contents in the graph and respects ignores and file overrides", () => {
+    withTempDir((cwd) => {
+        writeFileSync(path.join(cwd, "page.sqrl"), "");
+        writeFileSync(path.join(cwd, "part.sqrl"), '{{@ include("page") /}}');
+        writeFileSync(
+            path.join(cwd, ".sqrlintrc.json"),
+            JSON.stringify({
+                project: {},
+                knownHelpers: [],
+                rules: { "circular-include": "warn" },
+                overrides: [{ files: "page.sqrl", options: { knownHelpers: ["custom"] } }],
+            }),
+        );
+        const input = '{{@ include("part") /}}{{@ custom() /}}';
+        const args = ["--stdin", "--stdin-filepath", "page.sqrl", "--report", "json"];
+        const result = runCli(args, { cwd, input });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, input);
+        assert.equal(
+            JSON.parse(result.stderr).results[0].diagnostics[0].ruleId,
+            "circular-include",
+        );
+        const ignored = runCli([...args, "--ignore", "part.sqrl"], { cwd, input });
+        assert.equal(ignored.status, 1);
+        assert.equal(
+            JSON.parse(ignored.stderr).results[0].diagnostics[0].ruleId,
+            "resolve-include",
+        );
+        const anon = runCli(["--stdin", "--report", "json"], { cwd, input });
+        assert.deepEqual(
+            JSON.parse(anon.stderr).results[0].diagnostics.map((d) => d.ruleId),
+            ["known-helper"],
+        );
+    });
+});
+test("invalid project policies fail before writes", () => {
+    withTempDir((cwd) => {
+        const file = path.join(cwd, "page.sqrl");
+        writeFileSync(file, "{{it.x}}");
+        for (const config of [
+            { project: { include: ["../**"] } },
+            { project: { templates: { a: "../x" } } },
+            { knownHelpers: ["bad(name)"] },
+            { project: { knownHelpers: ["custom", "custom"] } },
+            { rules: { "resolve-extends": "warn" } },
+        ]) {
+            writeFileSync(path.join(cwd, ".sqrlintrc.json"), JSON.stringify(config));
+            const result = runCli(["page.sqrl", "--fix"], { cwd });
+            assert.equal(result.status, 2, result.stderr);
+            assert.match(result.stderr, /Invalid sqrlint configuration/u);
+            assert.equal(readFileSync(file, "utf8"), "{{it.x}}");
+        }
+    });
+});
+
+test("config-relative discovery limits the index and selected files still form a graph", () => {
+    withTempDir((cwd) => {
+        const dir = path.join(cwd, "config");
+        mkdirSync(dir);
+        mkdirSync(path.join(dir, "views"));
+        const config = path.join(dir, ".sqrl-lintrc.json");
+        writeFileSync(
+            config,
+            JSON.stringify({ project: { root: "views", include: "shared*.sqrl" } }),
+        );
+        for (const [name, source] of Object.entries({
+            a: '{{@ include("b") /}}{{@ include("shared") /}}',
+            b: '{{@ include("a") /}}',
+            shared: "",
+        })) {
+            writeFileSync(path.join(dir, "views", name + ".sqrl"), source);
+        }
+        const args = ["--config", config, "--report", "json", "config/views/a.sqrl"];
+        const single = runCli(args, { cwd });
+        assert.equal(single.status, 1);
+        assert.deepEqual(
+            JSON.parse(single.stdout).results[0].diagnostics.map((d) => d.ruleId),
+            ["resolve-include"],
+        );
+        const both = runCli([...args, "config/views/b.sqrl"], { cwd });
+        assert.equal(both.status, 1);
+        assert.deepEqual(
+            JSON.parse(both.stdout).results.map((r) => r.diagnostics.map((d) => d.ruleId)),
+            [["circular-include"], ["circular-include"]],
+        );
+    });
+});
+
+test("squirrellyify discovery links cycles without running application code and merges manual registrations", () => {
+    withTempDir((cwd) => {
+        const src = path.join(cwd, "src");
+        mkdirSync(path.join(src, "layouts"), { recursive: true });
+        writeFileSync(
+            path.join(src, "views.js"),
+            `
+ import view from "@ynode/squirrellyify";
+ import path from "node:path";
+ import {writeFileSync} from "node:fs";
+ writeFileSync("executed","unexpected");
+ app.register(view,{partials:path.join(import.meta.dirname,"layouts"),sqrl:{helpers:{asset(){}},filters:{money(){}}}});
+ `,
+        );
+        writeFileSync(path.join(src, "layouts", "base.sqrl"), '{{@ include("page") /}}');
+        writeFileSync(path.join(src, "layouts", "external.sqrl"), '{{@ include("page") /}}');
+        const config = path.join(cwd, ".sqrlintrc.json");
+        writeFileSync(
+            config,
+            JSON.stringify({
+                knownFilters: ["manual"],
+                project: {
+                    squirrellyify: true,
+                    knownHelpers: ["custom"],
+                    templates: { external: null },
+                },
+            }),
+        );
+        const input =
+            '{{@ extends("base") }}{{@ include("external") /}}{{@ asset() /}}{{@ custom() /}}{{ it.value | money | manual }}{{@ typo() /}}{{/ extends }}';
+        const args = ["--stdin", "--stdin-filepath", "src/layouts/page.sqrl", "--report", "json"];
+        const result = runCli(args, { cwd, input });
+        assert.equal(result.status, 1, result.stderr);
+        const findings = JSON.parse(result.stderr).results[0].diagnostics;
+        assert.deepEqual(
+            findings.map((d) => d.ruleId),
+            ["circular-include", "known-helper"],
+        );
+        assert.match(findings[1].message, /typo/u);
+        assert.throws(() => readFileSync(path.join(cwd, "executed")), { code: "ENOENT" });
+    });
+});
+
+test("invalid or ignored registration modules stop discovery before fixes", () => {
+    withTempDir((cwd) => {
+        const page = path.join(cwd, "page.sqrl");
+        writeFileSync(page, "{{it.x}}");
+        writeFileSync(
+            path.join(cwd, "app.mjs"),
+            'import render from "@ynode/squirrellyify";app.register(render,{});',
+        );
+        for (const value of [
+            true,
+            "../outside.js",
+            { entry: "app.mjs", namespacedPartials: ["src/**/partials"] },
+            "app.mjs",
+        ]) {
+            writeFileSync(
+                path.join(cwd, ".sqrlintrc.json"),
+                JSON.stringify({ project: { squirrellyify: value } }),
+            );
+            const result = runCli(["page.sqrl", "--fix", "--ignore", "app.mjs"], { cwd });
+            assert.equal(result.status, 2, result.stderr);
+            assert.match(result.stderr, /project\.squirrellyify/u);
+            assert.equal(readFileSync(page, "utf8"), "{{it.x}}");
+        }
+        const valid = runCli(["page.sqrl", "--report", "json"], { cwd });
+        assert.equal(valid.status, 1, valid.stderr);
+        assert.equal(JSON.parse(valid.stdout).results[0].status, "needs-formatting");
+    });
+});
+
+test("discovery requires registered names for filtered calls while file helpers use the index", () => {
+    withTempDir((cwd) => {
+        mkdirSync(path.join(cwd, "partials"));
+        mkdirSync(path.join(cwd, "pages"));
+        writeFileSync(
+            path.join(cwd, "views.js"),
+            'import plugin from "@ynode/squirrellyify";app.register(plugin,{templates:"pages",partials:[{dir:"partials",namespace:"ui"}]});',
+        );
+        writeFileSync(path.join(cwd, "partials/nav.sqrl"), "nav");
+        writeFileSync(path.join(cwd, "pages/title.sqrl"), "title");
+        writeFileSync(
+            path.join(cwd, ".sqrlintrc.json"),
+            JSON.stringify({
+                project: {
+                    squirrellyify: "views.js",
+                    templates: { manual: "pages/title.sqrl", external: null },
+                },
+            }),
+        );
+        const input = [
+            '{{@ include("ui/nav") | e /}}',
+            '{{@ include("manual") /}}',
+            '{{@ include("external") /}}',
+            '{{@ includeFile("partials/nav") /}}',
+            '{{@ extendsFile("pages/title") }}{{/ extendsFile }}',
+            '{{@ include("partials/nav") | e /}}',
+            '{{@ extends("pages/title") | safe }}{{/ extends }}',
+        ].join("\n");
+        const run = runCli(["--stdin", "--stdin-filepath", "page.sqrl", "--report", "json"], {
+            cwd,
+            input,
+        });
+        assert.equal(run.status, 1, run.stderr);
+        assert.deepEqual(
+            JSON.parse(run.stderr).results[0].diagnostics.map((d) => [d.ruleId, d.line]),
+            [
+                ["resolve-include", 6],
+                ["resolve-extends", 7],
             ],
         );
     });

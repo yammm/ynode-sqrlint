@@ -1,6 +1,6 @@
 {
-    "name": "@ynode/sqrl-lint",
-    "version": "1.7.2+356432",
+    "name": "@ynode/sqrlint",
+    "version": "2.0.0",
     "description": "Tag-aware linter, formatter, and Prettier plugin for Squirrelly (.sqrl) templates",
     "type": "module",
     "main": "src/linter.js",
@@ -26,18 +26,19 @@
         "CHANGELOG.md"
     ],
     "bin": {
+        "sqrlint": "cli.js",
         "sqrl-lint": "cli.js"
     },
     "engines": {
-        "node": ">=20.19.0"
+        "node": ">=22.13.0"
     },
-    "homepage": "https://github.com/yammm/ynode-sqrl-lint#readme",
+    "homepage": "https://github.com/yammm/ynode-sqrlint#readme",
     "repository": {
         "type": "git",
-        "url": "git+https://github.com/yammm/ynode-sqrl-lint.git"
+        "url": "git+https://github.com/yammm/ynode-sqrlint.git"
     },
     "bugs": {
-        "url": "https://github.com/yammm/ynode-sqrl-lint/issues"
+        "url": "https://github.com/yammm/ynode-sqrlint/issues"
     },
     "publishConfig": {
         "access": "public"

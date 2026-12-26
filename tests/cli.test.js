@@ -61,7 +61,7 @@ function runCliWithInteractiveStdin(args) {
  * @returns {string} Absolute path to the new temp directory.
  */
 function makeTempDir() {
-    return mkdtempSync(path.join(tmpdir(), "sqrl-lint-cli-test-"));
+    return mkdtempSync(path.join(tmpdir(), "sqrlint-cli-test-"));
 }
 
 test("check mode exits 1 when formatting is required", () => {
@@ -626,7 +626,10 @@ test("--stdin --report json uses the file-report schema on stderr", () => {
     assert.strictEqual(payload.fixedFiles, 0);
     assert.strictEqual(payload.lintErrors, 1);
     assert.strictEqual(payload.processingErrors, 0);
-    assert.deepStrictEqual(payload.results, [{ file: "<stdin>", status: "needs-formatting" }]);
+    assert.strictEqual(payload.results.length, 1);
+    assert.strictEqual(payload.results[0].file, "<stdin>");
+    assert.strictEqual(payload.results[0].status, "needs-formatting");
+    assert.strictEqual(payload.results[0].formattingDiagnostic.ruleId, "formatting");
 });
 
 test("--stdin --quiet suppresses JSON metadata but preserves formatted stdout", () => {
@@ -651,4 +654,120 @@ test("--stdin JSON configuration errors preserve stdout as the content channel",
     const payload = JSON.parse(result.stderr);
     assert.strictEqual(payload.success, false);
     assert.strictEqual(payload.processingErrors, 1);
+});
+
+test("fix preserves the original file and stdin when a proposed repair breaks compilation", () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "sqrlint-guard-"));
+    const file = path.join(dir, "example.sqrl");
+    const input = "{{it.x || }}";
+    try {
+        writeFileSync(file, input);
+        for (const stdin of [false, true]) {
+            const result = runCli(["--fix", "--report", "json", stdin ? "--stdin" : file], {
+                input,
+            });
+            assert.strictEqual(result.status, 1);
+            assert.strictEqual(stdin ? result.stdout : readFileSync(file, "utf8"), input);
+            const report = JSON.parse(stdin ? result.stderr : result.stdout);
+            assert.strictEqual(report.fixedFiles, 0);
+            assert.ok(
+                report.results[0].diagnostics.some(
+                    (d) => d.ruleId === "valid-squirrelly-syntax" && !d.fixable,
+                ),
+            );
+        }
+    } finally {
+        rmSync(dir, { recursive: true, force: true });
+    }
+});
+
+test("both command names retain operands across ignores and the option terminator", () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "sqrlint-operands-"));
+    try {
+        writeFileSync(path.join(cwd, "clean.sqrl"), "clean");
+        for (const file of ["-dirty name.sqrl", "dirty.sqrl", "skip.sqrl", "other.sqrl"]) {
+            writeFileSync(path.join(cwd, file), "{{it.x}}");
+        }
+        for (const name of ["sqrlint", "sqrl-lint"]) {
+            const entry = path.join(cwd, name);
+            if (process.platform !== "win32") {
+                symlinkSync(cliPath, entry);
+            }
+            for (const args of [
+                ["clean.sqrl", "--", "-dirty name.sqrl"],
+                ["--", "clean.sqrl", "-dirty name.sqrl"],
+                [
+                    "clean.sqrl",
+                    "--ignore",
+                    "skip.sqrl",
+                    "dirty.sqrl",
+                    "--ignore",
+                    "other.sqrl",
+                    "skip.sqrl",
+                    "other.sqrl",
+                ],
+            ]) {
+                const result = spawnSync(
+                    process.execPath,
+                    [process.platform === "win32" ? cliPath : entry, "--report", "json", ...args],
+                    { cwd, encoding: "utf8" },
+                );
+                assert.strictEqual(result.status, 1, result.stderr);
+                const report = JSON.parse(result.stdout);
+                assert.strictEqual(report.filesMatched, 2);
+                assert.strictEqual(report.lintErrors, 1);
+                assert.ok(
+                    report.results.some((r) =>
+                        r.file.endsWith(args.includes("--") ? "-dirty name.sqrl" : "dirty.sqrl"),
+                    ),
+                );
+            }
+        }
+    } finally {
+        rmSync(cwd, { recursive: true, force: true });
+    }
+});
+
+test("scalar option errors use the selected report channel without reading stdin", () => {
+    for (const args of [
+        ["--report", "json"],
+        ["--stdin-filepath", "a", "--stdin-filepath", "b"],
+        ["--config", "a", "--config", "b"],
+        ["--concurrency", "1", "--concurrency", "2"],
+        ["--stdin-filepath"],
+        ["--config"],
+        ["--ignore"],
+        ["--concurrency"],
+    ]) {
+        const result = runCli(["--stdin", "--report", "json", ...args], { input: "untouched" });
+        assert.strictEqual(result.status, 2);
+        assert.strictEqual(result.stdout, "");
+        assert.strictEqual(JSON.parse(result.stderr).processingErrors, 1);
+    }
+    const sarif = runCli(["--report", "json", "--report", "sarif", "missing.sqrl"]);
+    assert.strictEqual(sarif.status, 2);
+    assert.strictEqual(JSON.parse(sarif.stdout).runs[0].invocations[0].executionSuccessful, false);
+    const quiet = runCli(["--quiet", "--report", "json", "--report", "json"]);
+    assert.strictEqual(quiet.status, 2);
+    assert.strictEqual(quiet.stdout + quiet.stderr, "");
+});
+
+test("conflicting stdin and file inputs fail before reading or fixing anything", () => {
+    for (const operands of [["one.sqrl"], ["--", "-two.sqrl"]]) {
+        const result = runCli(["--stdin", "--fix", "--report", "json", ...operands], {
+            input: "{{x}}",
+        });
+        assert.strictEqual(result.status, 2);
+        assert.strictEqual(result.stdout, "");
+        assert.match(JSON.parse(result.stderr).results[0].error, /file operands/u);
+    }
+    const result = runCli(["--stdin-filepath", "virtual.sqrl", "--report", "sarif", "one.sqrl"]);
+    assert.strictEqual(result.status, 2);
+    assert.match(
+        JSON.parse(result.stdout).runs[0].invocations[0].toolExecutionNotifications[0].message.text,
+        /requires --stdin/u,
+    );
+    const quiet = runCli(["--quiet", "--stdin", "one.sqrl"], { input: "{{x}}" });
+    assert.strictEqual(quiet.status, 2);
+    assert.strictEqual(quiet.stdout + quiet.stderr, "");
 });

@@ -1,9 +1,10 @@
 import assert from "node:assert";
 import test from "node:test";
 
-import { render } from "squirrelly";
+import { helpers, render } from "squirrelly";
 
 import { lintContent } from "../src/linter.js";
+import { assignLocations } from "../src/safety.js";
 
 function ruleIds(result) {
     return result.diagnostics.map(({ ruleId }) => ruleId);
@@ -131,7 +132,8 @@ test("nullish mode falls back to parser protection for OR-like syntax it cannot 
 test("nullish mode does not claim a partial JavaScript parse as a successful rewrite", () => {
     const result = lintContent("{{ it.a || it.b garbage }}", { logicalOrFix: "nullish" });
 
-    assert.strictEqual(result.content, "{{ (it.a || it.b garbage) }}");
+    assert.strictEqual(result.content, "{{ it.a || it.b garbage }}");
+    assert.ok(result.diagnostics.every((finding) => !finding.fixable));
     assert.deepStrictEqual(ruleIds(result), [
         "valid-squirrelly-syntax",
         "no-unparenthesized-logical-or",
@@ -680,5 +682,158 @@ test("ambiguous tags are reported even when engine compilation is disabled", () 
         assert.strictEqual(result.content, input);
         assert.deepStrictEqual(ruleIds(result), ["valid-squirrelly-syntax"]);
         assert.match(result.diagnostics[0].message, /ambiguous/iu);
+    }
+});
+
+test("undefined options preserve compilation defaults and explicit false opts out", () => {
+    const input = "{{ it. }}";
+    assert.deepStrictEqual(lintContent(input, { compile: undefined }), lintContent(input));
+    assert.deepStrictEqual(ruleIds(lintContent(input, { compile: true })), [
+        "valid-squirrelly-syntax",
+    ]);
+    assert.deepStrictEqual(ruleIds(lintContent(input, { compile: false })), []);
+});
+
+test("attached closing markers preserve rendering, filters and controls", () => {
+    helpers.define("lintDemo", () => "<b>");
+    for (const input of [
+        "{{it.x/}}",
+        "{{it.x | e/}}",
+        "{{it.x | e/-}}\nnext",
+        "{{it.x | e/_}}  next",
+        "{{@lintDemo() | e/}}",
+        "{{it.x / 2}}",
+        "{{it.x /* note */}}",
+    ]) {
+        const result = lintContent(input, { knownFilters: [] });
+        assert.deepStrictEqual(result.diagnostics, [], input);
+        assert.strictEqual(render(result.content, { x: 2 }), render(input, { x: 2 }), input);
+        assert.strictEqual(lintContent(result.content).changed, false);
+    }
+    assert.deepStrictEqual(
+        ruleIds(lintContent("{{@ lintDemo() | safe /}}", { forbidSafe: true })),
+        ["no-safe-filter"],
+    );
+    assert.deepStrictEqual(
+        ruleIds(lintContent("{{@ lintDemo() | missing(1) /}}", { knownFilters: [] })),
+        ["known-filter"],
+    );
+});
+
+test("invalid elif candidates are never offered as repairs", () => {
+    for (const branch of [
+        "{{# elseif() }}",
+        "{{# elf( ) }}",
+        "{{# elseif(it.) }}",
+        "{{# else }}x{{# else if(it.x) }}",
+    ]) {
+        const input = "{{@ if(false) }}a" + branch + "b{{/ if }}";
+        for (const compile of [true, false]) {
+            const result = lintContent(input, { compile });
+            assert.strictEqual(result.content, input);
+            assert.strictEqual(diagnosticsFor(result, "valid-elif")[0].fixable, false);
+        }
+    }
+    const nested =
+        "{{@ if(true) }}{{# else }}{{@ if(false) }}{{# elseif(true) }}ok{{/ if }}{{/ if }}";
+    assert.match(lintContent(nested).content, /# elif/u);
+});
+
+test("grouping and comments do not hide evaluated output mutations", () => {
+    for (const expression of [
+        "(it.x = 3) /* why */",
+        "it.a ? (it.x = 3) : 0",
+        "it.a ? it.x = 3 : 0",
+        "(it.x++) + 1",
+        "it.a && (it.x += 3)",
+        "((it.x++)) | e",
+        "await (it.x = 3)",
+        "`value: ${it.x++}`",
+    ]) {
+        const result = lintContent("{{ " + expression + " }}", { async: true });
+        assert.strictEqual(diagnosticsFor(result, "no-output-assignment").length, 1, expression);
+    }
+    for (const expression of [
+        "it.x === 3",
+        "(it.x === 3) /* ++ */",
+        "fn(it.x++)",
+        "it.x | format(it.y++)",
+        "() => (it.x = 3)",
+    ]) {
+        const result = lintContent("{{ " + expression + " }}");
+        assert.strictEqual(diagnosticsFor(result, "no-output-assignment").length, 0, expression);
+    }
+});
+
+test("location assignment visits each source character once even with repeated findings", () => {
+    const source = "a\r\nb\rc\n".repeat(500);
+    let reads = 0;
+    const tracked = new Proxy(source.split(""), {
+        get(target, key) {
+            if (key !== "length") {
+                ++reads;
+            }
+            return target[key];
+        },
+    });
+    const findings = Array.from({ length: source.length * 2 + 1 }, (_, i) => ({
+        index: Math.floor(i / 2),
+    }));
+    assignLocations(tracked, findings);
+    assert.ok(reads <= source.length);
+    assert.deepStrictEqual(findings.at(-1), { index: source.length, line: 1501, column: 1 });
+    assert.deepStrictEqual(findings[2], findings[3]);
+});
+
+test("dense diagnostics keep their original offsets across thousands of tags", () => {
+    const unit = "{{ it.x++ }}\r";
+    const { diagnostics } = lintContent(unit.repeat(8000), { compile: false });
+    assert.strictEqual(diagnostics.length, 8000);
+    assert.strictEqual(diagnostics.at(-1).line, 8000);
+    assert.strictEqual(diagnostics.at(-1).column, 4);
+    assert.strictEqual(diagnostics.at(-1).index, 7999 * unit.length + 3);
+});
+
+test("evaluated container values, computed keys and receivers expose mutations", () => {
+    for (const expression of [
+        "[it.x++]",
+        "[it.x = 3][0]",
+        "({value: it.x++}).value",
+        "({[it.x++]: 1})[2]",
+        "it.values[it.x++]",
+        "it.values?.[it.x++]",
+        "(it.x = 3).toString()",
+        "[, ...[it.x++]][1]",
+    ]) {
+        const source = "{{ " + expression + " }}";
+        const data = { x: 2, values: ["a", "b", "c"] };
+        render(source, data);
+        assert.strictEqual(data.x, 3, source);
+        assert.deepStrictEqual(ruleIds(lintContent(source)), ["no-output-assignment"], source);
+    }
+    for (const expression of [
+        "[it.x, , 3]",
+        "({value: () => it.x++}).value",
+        "fn(it.x++)",
+        "it.values[it.x]",
+    ]) {
+        assert.deepStrictEqual(
+            ruleIds(lintContent("{{ " + expression + " }}", { compile: false })),
+            [],
+            expression,
+        );
+    }
+});
+
+test("locationless compilation failures identify the original invalid or unclosed tag", () => {
+    for (const [source, marker] of [
+        ["Header\n{{ it. }}", "{{ it."],
+        ["{{x}}\r\ncontent {{it.}}", "{{it."],
+        ["{{x}}\n{{@ if(true) }}body{{@ each(it.items) }}item{{/ each }}", "{{@ if"],
+        ["Header\n{{! const x = ; }}", "{{!"],
+    ]) {
+        const [finding] = diagnosticsFor(lintContent(source), "valid-squirrelly-syntax");
+        assert.strictEqual(finding.index, source.indexOf(marker), source);
+        assert.strictEqual(finding.line, 2);
     }
 });

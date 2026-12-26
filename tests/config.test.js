@@ -12,7 +12,7 @@ import {
 } from "../src/config.js";
 
 async function makeTempDir() {
-    return mkdtemp(path.join(tmpdir(), "sqrl-lint-config-test-"));
+    return mkdtemp(path.join(tmpdir(), "sqrlint-config-test-"));
 }
 
 async function withTempDir(callback) {
@@ -399,4 +399,65 @@ test("rejects malformed overrides with deterministic indexed errors", async (t) 
             });
         });
     }
+});
+
+test("preferred config takes precedence without merging or hiding errors", async () => {
+    await withTempDir(async (cwd) => {
+        const legacy = await writeConfig(cwd, { forbidExecute: true }, ".sqrl-lintrc.json");
+        assert.strictEqual((await loadLintOptions({ cwd })).path, legacy);
+        const current = await writeConfig(cwd, { forbidSafe: true }, ".sqrlintrc.json");
+        const result = await loadLintOptions({ cwd });
+        assert.strictEqual(result.path, current);
+        assert.strictEqual(result.options.forbidExecute, false);
+        assert.strictEqual(result.options.forbidSafe, true);
+        await writeFile(current, "{", "utf8");
+        await assert.rejects(loadLintOptions({ cwd }), /invalid JSON/u);
+        assert.strictEqual(
+            (await loadLintOptions({ cwd, configPath: legacy })).options.forbidExecute,
+            true,
+        );
+        await assert.rejects(
+            loadLintOptions({ cwd, configPath: "missing.json" }),
+            /could not read/u,
+        );
+    });
+});
+
+test("ordered rule overrides merge by identifier without retaining mutable settings", async () => {
+    await withTempDir(async (cwd) => {
+        const id = "no-unparenthesized-logical-or";
+        await writeConfig(cwd, {
+            extends: ["legacy"],
+            rules: { formatting: "warn", [id]: ["warn", { strategy: "nullish" }] },
+            overrides: [
+                { files: "**/*.sqrl", options: { rules: { "valid-filter": "off" } } },
+                {
+                    files: "special.sqrl",
+                    options: { extends: ["strict"], rules: { formatting: "error" } },
+                },
+            ],
+        });
+        const resolve = createLintOptionsResolver(await loadLintOptions({ cwd }), { cwd });
+        const special = resolve("special.sqrl");
+        assert.strictEqual(special.rules.formatting, "error");
+        assert.strictEqual(special.rules["valid-filter"], "off");
+        assert.deepStrictEqual(special.extends, ["strict"]);
+        special.rules[id][1].strategy = "parenthesize";
+        special.extends.push("format");
+        assert.deepStrictEqual(resolve("special.sqrl").extends, ["strict"]);
+        const other = resolve("other.sqrl");
+        assert.strictEqual(other.rules.formatting, "warn");
+        assert.deepStrictEqual(other.rules[id], ["warn", { strategy: "nullish" }]);
+    });
+});
+
+test("helper registries preserve engine names independently of filter syntax", async () => {
+    await withTempDir(async (directory) => {
+        const knownHelpers = ["foo bar", "123", "café", "foo:bar"];
+        const configPath = await writeConfig(directory, { knownHelpers });
+        assert.deepStrictEqual(
+            (await loadLintOptions({ configPath })).options.knownHelpers,
+            knownHelpers,
+        );
+    });
 });
