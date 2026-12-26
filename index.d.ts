@@ -88,3 +88,30 @@ export const rules: readonly LintRule[];
  * @returns The resulting formatted source and mutation state
  */
 export function lintContent(originalContent: string, lintOptions?: LintOptions): LintResult;
+
+/** Zero-based UTF-16 offsets into the original input, with an exclusive end. */
+export interface SourceRange {
+    start: number;
+    end: number;
+}
+
+/** A complete tag. Links are zero-based indexes into the returned tags array. */
+export interface TemplateTag {
+    kind: "output" | "raw" | "execute" | "helper" | "branch" | "close";
+    range: SourceRange;
+    bodyRange: SourceRange;
+    expressionRange: SourceRange;
+    name: string | undefined;
+    selfClosing: boolean;
+    parentIndex: number | undefined;
+    matchingIndex: number | undefined;
+    filters: Array<{ name: string; async: boolean; range: SourceRange }>;
+}
+
+export interface ParsedTemplate {
+    tags: TemplateTag[];
+    unresolved?: { reason: "unclosed" | "ambiguous"; range: SourceRange };
+}
+
+/** Scan template syntax without compilation or execution. */
+export function parseTemplate(source: string, options?: { async?: boolean }): ParsedTemplate;

@@ -259,6 +259,22 @@ console.log(result.diagnostics);
 
 `lintContent(source, options)` returns `{ changed, content, diagnostics }`. Library callers pass `LintOptions` directly; the exported `DEFAULT_LINT_OPTIONS` documents the defaults. The JSON config file and `--config` flag belong to the CLI, while the Prettier plugin has its own `sqrlLogicalOrFix` option and otherwise uses linter defaults. It reads neither CLI configuration filename.
 
+### Parsing templates
+
+`parseTemplate` returns complete tags in source order without compiling or executing a template. Pass `{ async: true }` to recognize async helper names.
+
+```js
+import { parseTemplate } from "@ynode/sqrlint";
+
+const source = "{{@ if(it.ok) }}{{ it.name | e }}{{/ if }}";
+const { tags } = parseTemplate(source);
+const { start, end } = tags[1].expressionRange;
+console.log(source.slice(start, end)); // it.name
+console.log(tags[0].matchingIndex); // 2
+```
+
+Ranges use zero-based UTF-16 offsets and an exclusive end. A tag's `range` includes its delimiters. `bodyRange` skips the prefix, leading spaces and closing controls. `expressionRange` ends before trailing whitespace and filters. Each filter's range covers its name. `parentIndex` identifies the enclosing helper, including on its closing tag. `matchingIndex` links matched open and close tags in both directions. Self-closing helpers have no match. If scanning stops early, `unresolved` gives the remaining range and a reason of `unclosed` or `ambiguous`. Use `lintContent` for validation.
+
 ## Lint Configuration
 
 Place `.sqrlintrc.json` in the working directory. The CLI falls back to the legacy `.sqrl-lintrc.json` only when the preferred file is absent. It never merges the files or skips an invalid configuration. An explicit `--config` selects only the specified file.

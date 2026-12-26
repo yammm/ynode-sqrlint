@@ -27,6 +27,7 @@ const expectedPackedFiles = [
     "src/config.js",
     "src/engine.js",
     "src/linter.js",
+    "src/parser.js",
     "src/prettier-plugin.js",
     "src/safety.js",
     "src/tag-scanner.js",

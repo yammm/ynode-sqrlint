@@ -1,6 +1,7 @@
 import {
     DEFAULT_LINT_OPTIONS,
     lintContent,
+    parseTemplate,
     rules,
     type LintDiagnostic,
     type LintRule,
@@ -29,3 +30,6 @@ void [DEFAULT_LINT_OPTIONS, diagnostics, immutableRules, languages, options, par
 metadata.name satisfies string;
 
 lintContent("{{ it. }}", { compile: undefined, knownFilters: undefined });
+const parsed = parseTemplate("{{ it.name }}");
+parsed.tags[0]?.range.end satisfies number | undefined;
+parsed.tags[0]?.filters[0]?.name satisfies string | undefined;

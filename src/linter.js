@@ -2,6 +2,7 @@ import { processTemplate } from "./engine.js";
 
 export { DEFAULT_LINT_OPTIONS } from "./config.js";
 export { rules } from "./engine.js";
+export { parseTemplate } from "./parser.js";
 
 /**
  * Tag-aware scanner that finds Squirrelly tag boundaries and normalises

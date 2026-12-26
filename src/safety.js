@@ -1,16 +1,9 @@
 import { parseExpressionAt, tokenizer } from "acorn";
 import { compile as compileTemplate } from "squirrelly";
 
-import {
-    AMBIGUOUS_CLOSE_DELIMITER,
-    BLOCK_CLOSE_PATTERN,
-    canStartRegex,
-    findCloseDelimiter,
-    findFilterDepthOperators,
-    skipRegexLiteral,
-} from "./tag-scanner.js";
+import { describeTag, maskStringsAndComments, splitExpressionAndFilters } from "./parser.js";
+import { findFilterDepthOperators, skipRegexLiteral } from "./tag-scanner.js";
 
-const TAG_PREFIXES = new Set(["@", "#", "!", "*", "/"]);
 const BUILT_IN_FILTERS = new Set(["e"]);
 
 /**
@@ -59,223 +52,6 @@ function diagnostic(index, ruleId, message, fixable = false) {
         message,
         index,
         fixable,
-    };
-}
-
-/**
- * Describe the syntactic portions of a Squirrelly tag body.
- *
- * @param {string} inner - Text between the tag delimiters
- * @param {boolean} isTriple - Whether the tag used triple braces
- * @returns {{prefix: string, prefixIndex: number, closingSlash: boolean, bodyStart: number, bodyEnd: number, isOutput: boolean, isExecution: boolean}}
- */
-function describeTag(inner, isTriple) {
-    let contentStart = inner[0] === "-" || inner[0] === "_" ? 1 : 0;
-    let bodyEnd = inner.at(-1) === "-" || inner.at(-1) === "_" ? inner.length - 1 : inner.length;
-
-    while (contentStart < bodyEnd && /\s/u.test(inner[contentStart])) {
-        ++contentStart;
-    }
-
-    const candidatePrefix = TAG_PREFIXES.has(inner[contentStart]) ? inner[contentStart] : "";
-    const contentWithoutControls = inner.slice(
-        inner[0] === "-" || inner[0] === "_" ? 1 : 0,
-        bodyEnd,
-    );
-    const prefix =
-        candidatePrefix === "/" && !BLOCK_CLOSE_PATTERN.test(contentWithoutControls)
-            ? ""
-            : candidatePrefix;
-    // The engine consumes an attached slash before the closing control.
-    // Keep regex literals and JavaScript comment terminators in the payload.
-    const closingSlash =
-        bodyEnd > contentStart &&
-        inner[bodyEnd - 1] === "/" &&
-        inner[bodyEnd - 2] !== "*" &&
-        inner[contentStart] !== "/";
-    if (closingSlash) {
-        --bodyEnd;
-    }
-    const prefixIndex = prefix ? contentStart : -1;
-    let bodyStart = prefix ? contentStart + 1 : contentStart;
-    while (bodyStart < bodyEnd && /\s/u.test(inner[bodyStart])) {
-        ++bodyStart;
-    }
-
-    return {
-        prefix,
-        prefixIndex,
-        closingSlash,
-        bodyStart,
-        bodyEnd,
-        isOutput: isTriple || prefix === "" || prefix === "*",
-        isExecution: prefix === "!",
-    };
-}
-
-/**
- * Describe how a tag changes the open-helper stack.
- *
- * @param {string} inner - Text between the tag delimiters
- * @param {boolean} isTriple - Whether the tag used triple braces
- * @param {boolean} [asyncMode=false] - Whether async helper modifiers are active
- * @returns {{open: (string|undefined), close: (string|undefined), otherwise: (boolean|undefined)}} Stack change
- */
-export function getTagNesting(inner, isTriple, asyncMode = false) {
-    const description = describeTag(inner, isTriple);
-    const body = inner.slice(description.bodyStart, description.bodyEnd).trim();
-
-    if (description.prefix === "@" && !description.closingSlash && !/\/\s*$/u.test(body)) {
-        const helperBody = asyncMode ? body.replace(/^async +/u, "") : body;
-        const match = /^([A-Za-z_$][\w$.-]*)/u.exec(helperBody);
-        return match ? { open: match[1] } : {};
-    }
-    if (description.prefix === "#" && /^(?:async +)?else(?:\s*\(|$)/u.test(body)) {
-        return { otherwise: true };
-    }
-    if (description.prefix === "/") {
-        const match = /^([A-Za-z_$][\w$.-]*)/u.exec(body);
-        return match ? { close: match[1] } : {};
-    }
-    return {};
-}
-
-/**
- * Scan all complete Squirrelly tags in a template.
- *
- * @param {string} source - Complete template source
- * @returns {{tags: Array<object>, unclosedIndex: (number|undefined), ambiguousIndex: (number|undefined)}}
- */
-export function scanTemplateTags(source) {
-    const tags = [];
-    let cursor = 0;
-
-    while (cursor < source.length) {
-        const start = source.indexOf("{{", cursor);
-        if (start === -1) {
-            break;
-        }
-
-        const isTriple = source[start + 2] === "{";
-        const openDelimiter = isTriple ? "{{{" : "{{";
-        const closeDelimiter = isTriple ? "}}}" : "}}";
-        const innerStart = start + openDelimiter.length;
-        const closeIndex = findCloseDelimiter(source, innerStart, closeDelimiter);
-
-        if (closeIndex === AMBIGUOUS_CLOSE_DELIMITER) {
-            return { tags, ambiguousIndex: start };
-        }
-        if (closeIndex === -1) {
-            return { tags, unclosedIndex: start };
-        }
-
-        const inner = source.slice(innerStart, closeIndex);
-        tags.push({
-            start,
-            end: closeIndex + closeDelimiter.length,
-            innerStart,
-            closeIndex,
-            inner,
-            isTriple,
-            ...describeTag(inner, isTriple),
-        });
-        cursor = closeIndex + closeDelimiter.length;
-    }
-
-    return { tags };
-}
-
-/**
- * Validate a filter's optional parenthesized argument list using the same
- * parenthesis-oriented view Squirrelly applies while parsing filters.
- *
- * @param {string} remainder - Text after the filter name
- * @returns {boolean} Whether it is empty or one complete argument list
- */
-function hasValidFilterArguments(remainder) {
-    const trimmed = remainder.trim();
-    if (trimmed.length === 0) {
-        return true;
-    }
-    if (trimmed[0] !== "(") {
-        return false;
-    }
-
-    const masked = maskStringsAndComments(trimmed);
-    let depth = 0;
-    for (let index = 0; index < masked.length; ++index) {
-        if (masked[index] === "(") {
-            ++depth;
-        } else if (masked[index] === ")") {
-            --depth;
-            if (depth < 0) {
-                return false;
-            }
-            if (depth === 0 && masked.slice(index + 1).trim().length > 0) {
-                return false;
-            }
-        }
-    }
-
-    return depth === 0;
-}
-
-/**
- * Split an output body into its JavaScript expression and top-level filters.
- *
- * @param {string} body - Tag body after any prefix
- * @returns {{expression: string, expressionEnd: number, filters: Array<{name: string, index: number, async: boolean}>, invalidFilters: Array<{index: number, text: string}>}}
- */
-function splitExpressionAndFilters(body) {
-    const operators = findFilterDepthOperators(body, ["||=", "|=", "||", "|"]);
-    const leadingWhitespace = /^\s*/u.exec(body)?.[0].length ?? 0;
-    const leadingRegexEnd =
-        body[leadingWhitespace] === "/"
-            ? skipRegexLiteral(body, leadingWhitespace)
-            : leadingWhitespace;
-    const protectedRegexEnd = leadingRegexEnd > leadingWhitespace + 1 ? leadingRegexEnd : 0;
-    const filterPipes = operators.filter(
-        ({ index, operator }) => operator === "|" && index >= protectedRegexEnd,
-    );
-    const expressionEnd = filterPipes[0]?.index ?? body.length;
-    const filters = [];
-    const invalidFilters = [];
-
-    for (let index = 0; index < filterPipes.length; ++index) {
-        const pipe = filterPipes[index];
-        const segmentEnd = filterPipes[index + 1]?.index ?? body.length;
-        const segment = body.slice(pipe.index + 1, segmentEnd);
-        const leadingWhitespace = /^\s*/u.exec(segment)?.[0].length ?? 0;
-        let segmentCursor = leadingWhitespace;
-        const asyncMatch = /^async +/u.exec(segment.slice(segmentCursor));
-        if (asyncMatch) {
-            segmentCursor += asyncMatch[0].length;
-        }
-        const nameMatch = /^([A-Za-z_$][\w$.-]*)/u.exec(segment.slice(segmentCursor));
-        const name = nameMatch?.[1];
-        const remainder = name
-            ? segment.slice(segmentCursor + name.length)
-            : segment.slice(segmentCursor);
-
-        if (name && hasValidFilterArguments(remainder)) {
-            filters.push({
-                name,
-                index: pipe.index + 1 + segmentCursor,
-                async: Boolean(asyncMatch),
-            });
-        } else {
-            invalidFilters.push({
-                index: pipe.index,
-                text: segment.trim(),
-            });
-        }
-    }
-
-    return {
-        expression: body.slice(0, expressionEnd),
-        expressionEnd,
-        filters,
-        invalidFilters,
     };
 }
 
@@ -460,9 +236,7 @@ function rewriteLogicalOrAsNullish(expression, exposedOperators, asyncMode) {
  * Apply the small set of semantics-preserving source fixes to one tag.
  *
  * @param {object} tagFix - Tag fix inputs.
- * @param {string} tagFix.inner - Original tag body
- * @param {number} tagFix.innerStart - Absolute start of the tag body
- * @param {boolean} tagFix.isTriple - Whether the tag used triple braces
+ * @param {object} tagFix.tag - Parsed original tag
  * @param {object} tagFix.options - Normalized lint options
  * @param {object} [tagFix.context] - Surrounding template context
  * @param {string} [tagFix.context.parentHelper] - Innermost open helper name
@@ -470,10 +244,11 @@ function rewriteLogicalOrAsNullish(expression, exposedOperators, asyncMode) {
  * @param {boolean} [tagFix.context.seenElse] - Whether the helper already has an else branch
  * @returns {{inner: string, diagnostics: object[]}}
  */
-export function fixTagSafety({ inner, innerStart, isTriple, options, context = {} }) {
+export function fixTagSafety({ tag, options, context = {} }) {
+    const { inner, innerStart, isTriple } = tag;
     const diagnostics = [];
     let result = inner;
-    let description = describeTag(result, isTriple);
+    let description = tag;
     const controlStart = result[0] === "-" || result[0] === "_" ? 1 : 0;
     const leadingWhitespace =
         /^\s*/u.exec(result.slice(controlStart, description.bodyEnd))?.[0] ?? "";
@@ -528,8 +303,8 @@ export function fixTagSafety({ inner, innerStart, isTriple, options, context = {
     }
 
     if (description.isOutput) {
-        let body = result.slice(description.bodyStart, description.bodyEnd);
-        let { expressionEnd } = splitExpressionAndFilters(body);
+        let body = tag.body;
+        let { expressionEnd } = tag.split;
         let expression = body.slice(0, expressionEnd);
         const expressionWhitespace = /^\s*/u.exec(expression)?.[0].length ?? 0;
         const regexStart = expressionWhitespace;
@@ -718,126 +493,6 @@ function isOutputMutation(expression, asyncMode) {
 }
 
 /**
- * Mask string and comment contents before a conservative token search.
- *
- * @param {string} source - JavaScript-like source
- * @param {boolean} [maskRegex=false] - Whether JavaScript regex literals should also be masked
- * @returns {string} Equal-length masked text
- */
-function maskStringsAndComments(source, maskRegex = false) {
-    const output = source.split("");
-
-    function mask(index) {
-        if (source[index] !== "\n" && source[index] !== "\r") {
-            output[index] = " ";
-        }
-    }
-
-    function maskQuoted(start, quote) {
-        let cursor = start;
-        mask(cursor);
-        ++cursor;
-        while (cursor < source.length) {
-            const character = source[cursor];
-            mask(cursor);
-            if (character === "\\") {
-                ++cursor;
-                if (cursor < source.length) {
-                    mask(cursor);
-                }
-            } else if (character === quote) {
-                return cursor + 1;
-            }
-            ++cursor;
-        }
-        return cursor;
-    }
-
-    function maskComment(start, closeToken) {
-        const end = source.indexOf(closeToken, start + 2);
-        const limit = end === -1 ? source.length : end + closeToken.length;
-        for (let cursor = start; cursor < limit; ++cursor) {
-            mask(cursor);
-        }
-        return limit;
-    }
-
-    function maskTemplate(start) {
-        let cursor = start;
-        mask(cursor);
-        ++cursor;
-        while (cursor < source.length) {
-            const character = source[cursor];
-            if (character === "\\") {
-                mask(cursor);
-                ++cursor;
-                if (cursor < source.length) {
-                    mask(cursor);
-                    ++cursor;
-                }
-            } else if (character === "`") {
-                mask(cursor);
-                return cursor + 1;
-            } else if (character === "$" && source[cursor + 1] === "{") {
-                mask(cursor);
-                cursor = scanCode(cursor + 2, true);
-            } else {
-                mask(cursor);
-                ++cursor;
-            }
-        }
-        return cursor;
-    }
-
-    function scanCode(start, stopAtClosingBrace = false) {
-        let cursor = start;
-        let braceDepth = stopAtClosingBrace ? 1 : 0;
-
-        while (cursor < source.length) {
-            const character = source[cursor];
-            if (character === '"' || character === "'") {
-                cursor = maskQuoted(cursor, character);
-            } else if (character === "`") {
-                cursor = maskTemplate(cursor);
-            } else if (source.startsWith("/*", cursor)) {
-                cursor = maskComment(cursor, "*/");
-            } else if (source.startsWith("//", cursor)) {
-                const newline = source.indexOf("\n", cursor + 2);
-                const limit = newline === -1 ? source.length : newline;
-                for (; cursor < limit; ++cursor) {
-                    mask(cursor);
-                }
-            } else if (maskRegex && character === "/" && canStartRegex(source, start, cursor)) {
-                const regexEnd = skipRegexLiteral(source, cursor);
-                if (regexEnd > cursor + 1) {
-                    for (; cursor < regexEnd; ++cursor) {
-                        mask(cursor);
-                    }
-                } else {
-                    ++cursor;
-                }
-            } else if (stopAtClosingBrace && character === "{") {
-                ++braceDepth;
-                ++cursor;
-            } else if (stopAtClosingBrace && character === "}") {
-                --braceDepth;
-                ++cursor;
-                if (braceDepth === 0) {
-                    return cursor;
-                }
-            } else {
-                ++cursor;
-            }
-        }
-        return cursor;
-    }
-
-    scanCode(0);
-
-    return output.join("");
-}
-
-/**
  * Compute a small Levenshtein distance for filter-name suggestions.
  *
  * @param {string} left - Misspelled value
@@ -946,19 +601,17 @@ function indexFromLocation(source, line, column) {
  * Engine compilation is handled separately after safe fixes are known.
  *
  * @param {object} analysis - Safety analysis inputs
- * @param {string} analysis.source - Original template source
  * @param {object} analysis.options - Normalized lint options
- * @param {object} [analysis.scanResult] - Previously scanned template tags
+ * @param {object} analysis.scanResult - Previously scanned template tags
  * @returns {object[]} Diagnostics
  */
-export function analyzeTemplateSafety({ source, options, scanResult = scanTemplateTags(source) }) {
+export function analyzeTemplateSafety({ options, scanResult }) {
     const diagnostics = [];
     const { tags, unclosedIndex, ambiguousIndex } = scanResult;
     const knownFilters = options.knownFilters
         ? new Set([...BUILT_IN_FILTERS, ...options.knownFilters])
         : undefined;
     const unsafeFilters = new Set(options.unsafeRawFilters);
-    const helperStack = [];
 
     if (unclosedIndex !== undefined) {
         diagnostics.push(
@@ -985,8 +638,7 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
     }
 
     for (const tag of tags) {
-        const body = source.slice(tag.innerStart + tag.bodyStart, tag.innerStart + tag.bodyEnd);
-        const split = splitExpressionAndFilters(body);
+        const { body, split } = tag;
 
         if (!tag.isOutput) {
             const logicalOr = findFilterDepthOperators(body, ["||"])[0];
@@ -1115,14 +767,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                     ),
                 );
             }
-            const helperBody = options.async ? trimmedBody.replace(/^async +/u, "") : trimmedBody;
-            const helperMatch = /^([A-Za-z_$][\w$.-]*)/u.exec(helperBody);
-            const selfClosing = tag.closingSlash || /\/\s*$/u.test(body);
-            if (helperMatch && !selfClosing) {
-                helperStack.push({ name: helperMatch[1], seenElse: false });
-            }
-        } else if (tag.prefix === "/") {
-            helperStack.pop();
         } else if (tag.prefix === "#") {
             const trimmedBody = body.trim();
             const hasAsyncModifier = /^async +/u.test(trimmedBody);
@@ -1140,7 +784,7 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
             const branchMatch = /^([^()]+?)(?:\s*\(([^]*)\))?$/u.exec(branchBody);
             if (branchMatch) {
                 const branchName = branchMatch[1].trim();
-                const currentHelper = helperStack.at(-1);
+                const currentHelper = tag.parentHelper;
                 const ruleIndex = tag.innerStart + tag.bodyStart;
                 const invalidElifSpelling = /^(?:else\s+if|elseif|elf)$/u.test(branchName);
 
@@ -1150,7 +794,7 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                             ? `\`${branchName}\` must belong to an open \`if\` helper.`
                             : `Block \`${branchName}\` must belong to an open helper.`;
                     diagnostics.push(diagnostic(ruleIndex, "valid-native-branch", message));
-                } else if (currentHelper.name !== "if") {
+                } else if (currentHelper !== "if") {
                     continue;
                 } else if (invalidElifSpelling) {
                     // `valid-elif` owns this finding and, when safe, its fix.
@@ -1163,7 +807,7 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                             `Unknown \`${branchName}\` block inside \`if\`; expected \`elif(...)\` or \`else\`.`,
                         ),
                     );
-                } else if (branchName === "elif" && currentHelper.seenElse) {
+                } else if (branchName === "elif" && tag.seenElse) {
                     diagnostics.push(
                         diagnostic(
                             ruleIndex,
@@ -1171,7 +815,7 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                             "`elif` cannot appear after `else`.",
                         ),
                     );
-                } else if (branchName === "else" && currentHelper.seenElse) {
+                } else if (branchName === "else" && tag.seenElse) {
                     diagnostics.push(
                         diagnostic(
                             ruleIndex,
@@ -1198,9 +842,6 @@ export function analyzeTemplateSafety({ source, options, scanResult = scanTempla
                             "`else` does not accept a condition.",
                         ),
                     );
-                }
-                if (branchName === "else") {
-                    currentHelper.seenElse = true;
                 }
             }
         }
@@ -1237,22 +878,20 @@ function getCompileError(source, asyncMode) {
 function inferErrorIndex(tags, message, asyncMode) {
     const unclosed = /^unclosed helper "([^"]+)"/u.exec(message);
     if (unclosed) {
-        const stack = [];
-        for (const tag of tags) {
-            const nesting = getTagNesting(tag.inner, tag.isTriple, asyncMode);
-            if (nesting.open) {
-                stack.push({ name: nesting.open, start: tag.start });
-            } else if (nesting.close) {
-                stack.pop();
-            }
-        }
-        return stack.findLast((entry) => entry.name === unclosed[1])?.start ?? 0;
+        return (
+            tags.findLast(
+                (tag) =>
+                    tag.kind === "helper" &&
+                    tag.name === unclosed[1] &&
+                    !tag.selfClosing &&
+                    tag.matchingIndex === undefined,
+            )?.start ?? 0
+        );
     }
     if (message.startsWith("Bad template syntax")) {
         for (const tag of tags) {
             if (tag.isOutput && !tag.isTriple) {
-                const body = tag.inner.slice(tag.bodyStart, tag.bodyEnd);
-                const { expression } = splitExpressionAndFilters(body);
+                const { expression } = tag.split;
                 if (!parseJavaScriptExpression(expression, asyncMode)) {
                     return tag.start;
                 }

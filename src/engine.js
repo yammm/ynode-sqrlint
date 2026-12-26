@@ -1,11 +1,10 @@
 import { DEFAULT_LINT_OPTIONS } from "./config.js";
+import { scanTemplateTags } from "./parser.js";
 import {
     analyzeTemplateCompilation,
     analyzeTemplateSafety,
     assignLocations,
     fixTagSafety,
-    getTagNesting,
-    scanTemplateTags,
 } from "./safety.js";
 import { BLOCK_CLOSE_PATTERN } from "./tag-scanner.js";
 
@@ -158,39 +157,26 @@ export function processTemplate(originalContent, lintOptions, { repairBranches }
      */
     const segments = [];
     const diagnostics = [];
-    const helperStack = [];
-    const scanResult = scanTemplateTags(originalContent);
+    const scanResult = scanTemplateTags(originalContent, options.async);
     /** Start of the current plain-text run (characters outside any tag). */
     let plainStart = 0;
 
     for (const tag of scanResult.tags) {
         segments.push(originalContent.slice(plainStart, tag.start));
-        const { inner, innerStart, isTriple } = tag;
+        const { isTriple } = tag;
         const openDelimiter = isTriple ? "{{{" : "{{";
         const closeDelimiter = isTriple ? "}}}" : "}}";
         const safetyResult = fixTagSafety({
-            inner,
-            innerStart,
-            isTriple,
+            tag,
             options,
             context: {
                 repairBranches,
-                parentHelper: helperStack.at(-1)?.name,
-                seenElse: helperStack.at(-1)?.seenElse,
+                parentHelper: tag.parentHelper,
+                seenElse: tag.seenElse,
             },
         });
         diagnostics.push(...safetyResult.diagnostics);
         const formattedInner = formatTagContent(safetyResult.inner, tag.closingSlash);
-        const nesting = getTagNesting(safetyResult.inner, isTriple, options.async);
-        if (nesting.close) {
-            helperStack.pop();
-        }
-        if (nesting.open) {
-            helperStack.push({ name: nesting.open, seenElse: false });
-        } else if (nesting.otherwise && helperStack.length) {
-            helperStack.at(-1).seenElse = true;
-        }
-
         segments.push(openDelimiter + formattedInner + closeDelimiter);
         plainStart = tag.end;
     }
@@ -198,7 +184,7 @@ export function processTemplate(originalContent, lintOptions, { repairBranches }
     segments.push(originalContent.slice(plainStart));
 
     const result = segments.join("");
-    for (const finding of analyzeTemplateSafety({ source: originalContent, options, scanResult })) {
+    for (const finding of analyzeTemplateSafety({ options, scanResult })) {
         diagnostics.push(finding);
     }
     const compilation = analyzeTemplateCompilation({
