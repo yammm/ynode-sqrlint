@@ -569,7 +569,11 @@ async function writeFileAtomically(file, content) {
  */
 function parseArguments() {
     let argumentError;
-    const argv = yargs(hideBin(process.argv))
+    const args = hideBin(process.argv);
+    const separator = args.indexOf("--");
+    const operands = separator === -1 ? [] : args.slice(separator + 1);
+    const argv = yargs(separator === -1 ? args : args.slice(0, separator))
+        .parserConfiguration({ "greedy-arrays": false })
         .scriptName("sqrlint")
         .usage("$0 [globs...]", "Lint Squirrelly templates", (yargs) => {
             yargs.positional("globs", {
@@ -590,6 +594,7 @@ function parseArguments() {
                 "Read from stdin instead of file globs; formatted output is written to stdout",
         })
         .option("stdin-filepath", {
+            requiresArg: true,
             type: "string",
             description: "Path to display in error messages and diffs when using --stdin",
         })
@@ -599,6 +604,7 @@ function parseArguments() {
             description: "Apply formatting and safe semantic repairs",
         })
         .option("report", {
+            requiresArg: true,
             type: "string",
             choices: ["text", "json", "sarif"],
             default: "text",
@@ -622,15 +628,18 @@ function parseArguments() {
                 "Suppress report output; stdin formatted content is still written to stdout",
         })
         .option("ignore", {
+            requiresArg: true,
             type: "string",
             array: true,
-            description: 'Additional glob patterns to ignore (e.g., "**/vendor/**")',
+            description: 'One glob to ignore per occurrence (e.g., "**/vendor/**")',
         })
         .option("config", {
+            requiresArg: true,
             type: "string",
             description: "Path to a sqrlint JSON configuration file",
         })
         .option("concurrency", {
+            requiresArg: true,
             type: "number",
             default: 1,
             description: `Number of files to process in parallel (1–${maxParallelism})`,
@@ -643,6 +652,18 @@ function parseArguments() {
         .help()
         .parse();
 
+    // yargs collects repeated scalar options into arrays. Reject duplicates
+    // before accessing the filesystem, using the last report format for errors.
+    for (const name of ["report", "config", "stdin-filepath", "concurrency"]) {
+        if (Array.isArray(argv[name])) {
+            argumentError ??= new Error("Specify --" + name + " only once.");
+            argv[name] = argv[name].at(-1);
+        }
+        if (argv[name] === "") {
+            argumentError ??= new Error("Missing value for --" + name + ".");
+        }
+    }
+    argv.globs = [...(argv.globs ?? []), ...operands];
     return { argv, argumentError };
 }
 

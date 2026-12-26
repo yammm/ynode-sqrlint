@@ -677,3 +677,74 @@ test("fix preserves the original file and stdin when a proposed repair breaks co
         rmSync(dir, { recursive: true, force: true });
     }
 });
+
+test("both command names retain operands across ignores and the option terminator", () => {
+    const cwd = mkdtempSync(path.join(tmpdir(), "sqrlint-operands-"));
+    try {
+        writeFileSync(path.join(cwd, "clean.sqrl"), "clean");
+        for (const file of ["-dirty name.sqrl", "dirty.sqrl", "skip.sqrl", "other.sqrl"]) {
+            writeFileSync(path.join(cwd, file), "{{it.x}}");
+        }
+        for (const name of ["sqrlint", "sqrl-lint"]) {
+            const entry = path.join(cwd, name);
+            if (process.platform !== "win32") {
+                symlinkSync(cliPath, entry);
+            }
+            for (const args of [
+                ["clean.sqrl", "--", "-dirty name.sqrl"],
+                ["--", "clean.sqrl", "-dirty name.sqrl"],
+                [
+                    "clean.sqrl",
+                    "--ignore",
+                    "skip.sqrl",
+                    "dirty.sqrl",
+                    "--ignore",
+                    "other.sqrl",
+                    "skip.sqrl",
+                    "other.sqrl",
+                ],
+            ]) {
+                const result = spawnSync(
+                    process.execPath,
+                    [process.platform === "win32" ? cliPath : entry, "--report", "json", ...args],
+                    { cwd, encoding: "utf8" },
+                );
+                assert.strictEqual(result.status, 1, result.stderr);
+                const report = JSON.parse(result.stdout);
+                assert.strictEqual(report.filesMatched, 2);
+                assert.strictEqual(report.lintErrors, 1);
+                assert.ok(
+                    report.results.some((r) =>
+                        r.file.endsWith(args.includes("--") ? "-dirty name.sqrl" : "dirty.sqrl"),
+                    ),
+                );
+            }
+        }
+    } finally {
+        rmSync(cwd, { recursive: true, force: true });
+    }
+});
+
+test("scalar option errors use the selected report channel without reading stdin", () => {
+    for (const args of [
+        ["--report", "json"],
+        ["--stdin-filepath", "a", "--stdin-filepath", "b"],
+        ["--config", "a", "--config", "b"],
+        ["--concurrency", "1", "--concurrency", "2"],
+        ["--stdin-filepath"],
+        ["--config"],
+        ["--ignore"],
+        ["--concurrency"],
+    ]) {
+        const result = runCli(["--stdin", "--report", "json", ...args], { input: "untouched" });
+        assert.strictEqual(result.status, 2);
+        assert.strictEqual(result.stdout, "");
+        assert.strictEqual(JSON.parse(result.stderr).processingErrors, 1);
+    }
+    const sarif = runCli(["--report", "json", "--report", "sarif", "missing.sqrl"]);
+    assert.strictEqual(sarif.status, 2);
+    assert.strictEqual(JSON.parse(sarif.stdout).runs[0].invocations[0].executionSuccessful, false);
+    const quiet = runCli(["--quiet", "--report", "json", "--report", "json"]);
+    assert.strictEqual(quiet.status, 2);
+    assert.strictEqual(quiet.stdout + quiet.stderr, "");
+});

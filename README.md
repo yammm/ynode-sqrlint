@@ -100,7 +100,9 @@ Unified diffs are enabled by default for each file that needs formatting, making
 npx sqrlint "src/**/*.sqrl" --ignore "src/vendor/**" --ignore "**/*.generated.sqrl"
 ```
 
-Adds one or more glob patterns to the built-in ignores. If no input files match after ignores are applied, the command reports an operational error and exits with code `2`.
+Each `--ignore` takes one pattern. Repeat it for additional patterns. Place `--` before filenames beginning with a dash, as in `sqrlint first.sqrl -- -second.sqrl`. All arguments after `--` are input operands.
+
+Supply `--report`, `--config`, `--stdin-filepath` and `--concurrency` at most once each. Duplicate values cause exit code `2`. The last requested report format is used to describe the error. If no input files match after ignores are applied, the command reports an operational error and exits with code `2`.
 
 ### Parallel Processing
 
