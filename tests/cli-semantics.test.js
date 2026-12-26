@@ -582,3 +582,75 @@ test("config-relative discovery limits the index and selected files still form a
         );
     });
 });
+
+test("squirrellyify discovery links cycles without running application code and merges manual registrations", () => {
+    withTempDir((cwd) => {
+        const src = path.join(cwd, "src");
+        mkdirSync(path.join(src, "layouts"), { recursive: true });
+        writeFileSync(
+            path.join(src, "views.js"),
+            `
+ import view from "@ynode/squirrellyify";
+ import path from "node:path";
+ import {writeFileSync} from "node:fs";
+ writeFileSync("executed","unexpected");
+ app.register(view,{partials:path.join(import.meta.dirname,"layouts"),sqrl:{helpers:{asset(){}},filters:{money(){}}}});
+ `,
+        );
+        writeFileSync(path.join(src, "layouts", "base.sqrl"), '{{@ include("page") /}}');
+        writeFileSync(path.join(src, "layouts", "external.sqrl"), '{{@ include("page") /}}');
+        const config = path.join(cwd, ".sqrlintrc.json");
+        writeFileSync(
+            config,
+            JSON.stringify({
+                knownFilters: ["manual"],
+                project: {
+                    squirrellyify: true,
+                    knownHelpers: ["custom"],
+                    templates: { external: null },
+                },
+            }),
+        );
+        const input =
+            '{{@ extends("base") }}{{@ include("external") /}}{{@ asset() /}}{{@ custom() /}}{{ it.value | money | manual }}{{@ typo() /}}{{/ extends }}';
+        const args = ["--stdin", "--stdin-filepath", "src/layouts/page.sqrl", "--report", "json"];
+        const result = runCli(args, { cwd, input });
+        assert.equal(result.status, 1, result.stderr);
+        const findings = JSON.parse(result.stderr).results[0].diagnostics;
+        assert.deepEqual(
+            findings.map((d) => d.ruleId),
+            ["circular-include", "known-helper"],
+        );
+        assert.match(findings[1].message, /typo/u);
+        assert.throws(() => readFileSync(path.join(cwd, "executed")), { code: "ENOENT" });
+    });
+});
+
+test("invalid or ignored registration modules stop discovery before fixes", () => {
+    withTempDir((cwd) => {
+        const page = path.join(cwd, "page.sqrl");
+        writeFileSync(page, "{{it.x}}");
+        writeFileSync(
+            path.join(cwd, "app.mjs"),
+            'import render from "@ynode/squirrellyify";app.register(render,{});',
+        );
+        for (const value of [
+            true,
+            "../outside.js",
+            { entry: "app.mjs", namespacedPartials: ["src/**/partials"] },
+            "app.mjs",
+        ]) {
+            writeFileSync(
+                path.join(cwd, ".sqrlintrc.json"),
+                JSON.stringify({ project: { squirrellyify: value } }),
+            );
+            const result = runCli(["page.sqrl", "--fix", "--ignore", "app.mjs"], { cwd });
+            assert.equal(result.status, 2, result.stderr);
+            assert.match(result.stderr, /project\.squirrellyify/u);
+            assert.equal(readFileSync(page, "utf8"), "{{it.x}}");
+        }
+        const valid = runCli(["page.sqrl", "--report", "json"], { cwd });
+        assert.equal(valid.status, 1, valid.stderr);
+        assert.equal(JSON.parse(valid.stdout).results[0].status, "needs-formatting");
+    });
+});

@@ -32,6 +32,7 @@ const expectedPackedFiles = [
     "src/project.js",
     "src/registry.js",
     "src/safety.js",
+    "src/squirrellyify.js",
     "src/tag-scanner.js",
 ];
 const typeFixtureFiles = ["consumer.ts", "tsconfig.json"];

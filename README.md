@@ -362,6 +362,36 @@ Run `npx sqrlint "src/views/**/*.sqrl"` to check every matching file, or `npx sq
 - Selected files inside the root join the graph even when outside the discovery patterns. Only selected files receive reports or fixes. A file outside the root receives single-file checks. With `--stdin-filepath`, the editor buffer replaces its disk version for analysis. Anonymous stdin uses base options only.
 - Set `knownHelpers` either at the top level or inside `project`. Both provide the same base list. Per-file overrides can replace it or change rule levels. Keep discovery settings at the top level. See [Project analysis](#project-analysis) for lookup rules and limitations.
 
+### Discovering Squirrellyify registrations
+
+If your application registers `@ynode/squirrellyify` in `src/views.js`, add this to `.sqrlintrc.json` and run `npx sqrlint "src/**/*.sqrl"` from the application root.
+
+```json
+{
+    "project": { "squirrellyify": true }
+}
+```
+
+The CLI parses the registration module as JavaScript without importing it or running application code. It expects one `.register(plugin, options)` call using the package's default ESM import. The import name can vary. Set `project.squirrellyify` to a path such as `"server/render.mjs"` to choose another file. Both the module path and plain relative partial directories start at `project.root`, which should be the application's working directory. Module-relative paths use the registration file's location.
+
+- The CLI reads static `partials` entries, including layouts, and applies `partialsNamespace`, per-directory `namespace`, `partialsRecursive` and `defaultExtension`. Later directories take precedence. Page lookup directories in `templates` do not register partials. For a custom extension, also set `project.include` and the CLI file glob to match it.
+- Static `sqrl.helpers` and `sqrl.filters` keys enable the corresponding registry checks. Configured `knownHelpers` and `knownFilters` supplement discovered names. Explicit rule settings still apply. Entries in `project.templates` override discovered names, including `null` for external templates.
+- Discovery recognizes literal paths, local constants, common Node path operations, `import.meta.dirname` and `fileURLToPath(new URL("./views", import.meta.url))`. It only maps files already in the project index. Missing, ignored, invalid or ambiguous registration modules stop the check before fixes with exit code 2.
+- Runtime calculations, object spreads, imported options and arbitrary functions cannot be reliably inferred. Use a static options object and supply any missing names explicitly. The in-memory `analyzeProject` API continues to accept explicit registrations.
+
+For an application that builds a list of namespaced partial directories at runtime, specify one `*` directory segment per pattern. For example, this maps `src/shop/views/partials/cart/row.sqrl` to `shop/cart/row`. These patterns supplement static directories and take precedence over them.
+
+```json
+{
+    "project": {
+        "squirrellyify": {
+            "entry": "src/views.js",
+            "namespacedPartials": ["src/*/views/partials"]
+        }
+    }
+}
+```
+
 ### Rule configuration
 
 The v2 development API exports `ruleRegistry` (frozen descriptions and default severities) and `resolveRules(options)` (an independent map of effective levels). The existing `rules` export remains the ordered table of spacing patterns.

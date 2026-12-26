@@ -24,6 +24,7 @@ import { lintContent } from "./src/linter.js";
 import { scanTemplateTags } from "./src/parser.js";
 import { collectReferences, linkProject } from "./src/project.js";
 import { ruleRegistry } from "./src/registry.js";
+import { discoverRegistrations } from "./src/squirrellyify.js";
 export { createFormattingDiagnostic, FORMATTING_RULE_ID } from "./src/engine.js";
 
 const require = createRequire(import.meta.url);
@@ -622,7 +623,8 @@ async function prepareProject(project, selected, resolveOptions, ignore) {
     if (!project) {
         return undefined;
     }
-    const { include, templates } = project;
+    const { include, templates, squirrellyify } = project;
+    let moduleSource;
     const root = resolveCanonicalPath(project.root);
     const inside = (key) => key !== ".." && !key.startsWith("../") && !path.isAbsolute(key);
     // An absolute config path and the working directory may use different
@@ -656,7 +658,8 @@ async function prepareProject(project, selected, resolveOptions, ignore) {
         ignore: ["**/node_modules/**"],
     });
     for await (const key of paths) {
-        if (selectedKeys.has(key) || !matches(key)) {
+        const entry = key === squirrellyify?.entry;
+        if (!entry && (selectedKeys.has(key) || !matches(key))) {
             continue;
         }
         const file = path.resolve(root, key);
@@ -667,10 +670,33 @@ async function prepareProject(project, selected, resolveOptions, ignore) {
             continue;
         }
         const source = await fs.readFile(file, "utf8");
+        if (entry) {
+            moduleSource = source;
+            continue;
+        }
         graph.set(
             key,
             collectReferences(source, scanTemplateTags(source, resolveOptions(file).async)),
         );
+    }
+    let discovered;
+    if (squirrellyify) {
+        try {
+            if (moduleSource === undefined) {
+                throw new Error("Cannot find an eligible registration file inside the project.");
+            }
+            discovered = discoverRegistrations(
+                moduleSource,
+                squirrellyify,
+                root,
+                new Set([...graph.keys(), ...[...selectedKeys].filter(inside)]),
+            );
+        } catch (error) {
+            throw new Error(
+                "project.squirrellyify (" + squirrellyify.entry + "): " + error.message,
+                { cause: error },
+            );
+        }
     }
     return {
         lint(file, source, options) {
@@ -678,11 +704,18 @@ async function prepareProject(project, selected, resolveOptions, ignore) {
             const scanResult = scanTemplateTags(source, options.async);
             if (inside(key)) {
                 graph.set(key, collectReferences(source, scanResult));
+                if (discovered) {
+                    options = {
+                        ...options,
+                        knownHelpers: [...discovered.helpers, ...(options.knownHelpers ?? [])],
+                        knownFilters: [...discovered.filters, ...(options.knownFilters ?? [])],
+                    };
+                }
             }
             return processTemplate(source, options, { repairBranches: true, scanResult });
         },
         finish(entries) {
-            const check = linkProject(graph, templates);
+            const check = linkProject(graph, { ...discovered?.templates, ...templates });
             for (const entry of entries) {
                 if (entry.status === "error") {
                     continue;

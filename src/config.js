@@ -192,14 +192,56 @@ export function validateTemplates(templates) {
     );
 }
 
+function discoverySettings(value) {
+    if (value === undefined || value === false) {
+        return undefined;
+    }
+    const options = value === true ? {} : typeof value === "string" ? { entry: value } : value;
+    if (
+        !options ||
+        typeof options !== "object" ||
+        Array.isArray(options) ||
+        Object.keys(options).some((key) => !["entry", "namespacedPartials"].includes(key))
+    ) {
+        throw new TypeError("Expected a boolean, module path or discovery options.");
+    }
+    const { entry = "src/views.js", namespacedPartials = [] } = options;
+    if (
+        !Array.isArray(namespacedPartials) ||
+        namespacedPartials.some(
+            (pattern) =>
+                typeof pattern !== "string" ||
+                pattern.split("/").filter((part) => part === "*").length !== 1 ||
+                pattern
+                    .split("/")
+                    .some(
+                        (part) =>
+                            !part ||
+                            part === "." ||
+                            part === ".." ||
+                            (part !== "*" && part.includes("*")),
+                    ),
+        )
+    ) {
+        throw new TypeError("namespacedPartials requires directory patterns with one * segment.");
+    }
+    return { entry: projectPath(entry), namespacedPartials: namespacedPartials.map(projectPath) };
+}
+
 function readProject(value, configFilePath) {
     if (!isPlainObject(value)) {
         throw configError(configFilePath, "project must be an object.");
     }
     for (const name of Object.keys(value)) {
-        if (!["root", "include", "templates", "knownHelpers"].includes(name)) {
+        if (!["root", "include", "templates", "knownHelpers", "squirrellyify"].includes(name)) {
             throw configError(configFilePath, "Unknown project option: " + name);
         }
+    }
+    let squirrellyify;
+    try {
+        squirrellyify = discoverySettings(value.squirrellyify);
+    } catch (error) {
+        throw configError(configFilePath, "project.squirrellyify: " + error.message, error);
     }
     const { root = ".", include = ["**/*.sqrl"], templates = {} } = value;
     if (typeof root !== "string" || !root.trim() || root.includes("\0")) {
@@ -225,6 +267,7 @@ function readProject(value, configFilePath) {
     }
     try {
         return {
+            squirrellyify,
             root: path.resolve(path.dirname(configFilePath), root),
             include: patterns,
             templates: validateTemplates(templates),
