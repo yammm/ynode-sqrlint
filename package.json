@@ -82,7 +82,7 @@
         "acorn": "^8.18.0",
         "fast-glob": "^3.3.3",
         "picomatch": "^4.0.7",
-        "squirrelly": "^9.1.1",
+        "squirrelly": "^10.0.0",
         "yargs": "^18.1.0"
     },
     "author": "Michael Welter <me@mikinho.com>",
